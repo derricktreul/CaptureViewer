@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CaptureViewer (Mac) — Low-Latency Capture Card Monitor &amp; Discord Audio</title>
+  <meta
+    name="description"
+    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+  />
+
+  <!-- Open Graph / Discord Link Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://derricktreul.github.io/CaptureViewer-Mac/" />
+  <meta property="og:title" content="CaptureViewer (Mac)" />
+  <meta
+    property="og:description"
+    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+  />
+  <meta property="og:image" content="https://derricktreul.github.io/CaptureViewer-Mac/screenshot.png" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="CaptureViewer (Mac)" />
+  <meta
+    name="twitter:description"
+    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+  />
+  <meta name="twitter:image" content="https://derricktreul.github.io/CaptureViewer-Mac/screenshot.png" />
+
+  <link rel="icon" type="image/png" href="app-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#" class="brand">
+        <img src="app-icon.png" alt="CaptureViewer icon" />
+        <span>CaptureViewer</span>
+        <span class="mac-badge">Mac</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#settings">Settings</a>
+        <a href="#discord">Discord</a>
+        <a href="#shortcuts">Shortcuts</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a
+          class="btn btn-secondary btn-sm"
+          href="https://github.com/derricktreul/CaptureViewer-Mac"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub
+        </a>
+        <a
+          id="nav-download-btn"
+          class="btn btn-primary btn-sm"
+          href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest"
+        >
+          Download
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <img class="hero-icon" src="app-icon.png" alt="CaptureViewer app icon" />
+        <h1>
+          <span class="gradient-text">Low-Latency Capture Card</span><br />
+          Viewer for macOS
+        </h1>
+        <p class="hero-subtitle">
+          macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio.
+        </p>
+
+        <div class="hero-cta">
+          <a
+            id="hero-download-btn"
+            class="btn btn-primary"
+            href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest"
+          >
+            Download for macOS
+            <span id="release-version-badge" class="version-pill">Latest</span>
+          </a>
+          <a
+            class="btn btn-secondary"
+            href="https://github.com/derricktreul/CaptureViewer-Mac"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            View on GitHub
+          </a>
+        </div>
+
+        <p class="hero-meta">
+          macOS 14.0+ &middot; Apple Silicon &amp; Intel &middot; Signed &amp; Notarized &middot; Open Source (MIT)
+        </p>
+
+        <div class="hero-screenshot-wrap">
+          <img
+            src="screenshot.png"
+            alt="CaptureViewer running live capture card video with the settings popover open"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Built for Smooth Monitoring &amp; Streaming</h2>
+          <p>Lightweight, native macOS design focused on getting your capture feed on screen cleanly with zero clutter.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+            </div>
+            <h3>Low-Latency Live Video</h3>
+            <p>Renders incoming capture card frames directly with hardware acceleration for responsive gameplay and monitoring.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="3" width="20" height="14" rx="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+            </div>
+            <h3>Resolution &amp; 60fps Picker</h3>
+            <p>Automatically picks the best 60 fps mode in <strong>Auto (Best 60fps)</strong> or lets you select an exact resolution and frame rate.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="4" y1="21" x2="4" y2="14"></line>
+                <line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line>
+                <line x1="20" y1="12" x2="20" y2="3"></line>
+              </svg>
+            </div>
+            <h3>Multichannel Audio Support</h3>
+            <p>Supports multichannel audio devices—pick any stereo input channel pair and verify signal with live L/R level bars.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </div>
+            <h3>Built-In Silent Output</h3>
+            <p>Install <strong>CaptureViewer Silent Output</strong> in one click so Discord captures full game audio without playing it locally.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+            </div>
+            <h3>Audio Delay Sync</h3>
+            <p>Fine-tune audio and video alignment in 5 ms steps from 0 to 250 ms whenever your capture hardware needs a slight offset.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </div>
+            <h3>Auto-Hiding Controls &amp; Cursor</h3>
+            <p>The control bar and mouse cursor fade away after 2.5 seconds of inactivity, leaving only a clean, borderless feed.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="settings" class="section">
+      <div class="container">
+        <div class="showcase">
+          <div class="showcase-image">
+            <img src="settings.jpg" alt="CaptureViewer Settings popover" />
+          </div>
+
+          <div class="showcase-content">
+            <h2>Simple Controls, Saved Automatically</h2>
+            <p class="showcase-lead">
+              Every setting is remembered between launches and your display stays awake while capturing.
+            </p>
+
+            <ul class="option-list">
+              <li><strong>Video Source:</strong> Pick any connected capture card or USB camera.</li>
+              <li><strong>Resolution &amp; FPS:</strong> Use <strong>Auto (Best 60fps)</strong> or select an exact mode with a live resolution and FPS readout.</li>
+              <li><strong>Audio Input &amp; Channels:</strong> Select your audio source, pick a stereo channel pair, and confirm signal with the live L/R meter.</li>
+              <li><strong>Audio Output:</strong> Route playback to your speakers, headphones, or <strong>CaptureViewer Silent Output</strong>.</li>
+              <li><strong>Audio Delay:</strong> Dial in sync from 0 to 250 ms in 5 ms increments.</li>
+            </ul>
+
+            <div id="discord" class="discord-box">
+              <h3>Streaming to Discord</h3>
+              <p>
+                In Settings, click <strong>Install Silent Output</strong>, keep <strong>CaptureViewer Silent Output</strong> selected at <strong>100% volume</strong> and unmuted, then share the <strong>CaptureViewer</strong> window in Discord with audio enabled.
+              </p>
+              <p>
+                Want to hear the game through your Mac instead? Simply pick your headphones or speakers as the <strong>Audio Output</strong>.
+              </p>
+              <p class="silent-note">
+                <strong>About Silent Output:</strong> Installing asks once for your macOS administrator password to register the virtual output device. It is output-only (no extra microphone is added), macOS will not switch your system sound to it, and you can remove it anytime with <strong>Uninstall</strong>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts" class="section">
+      <div class="container">
+        <div class="section-header">
+          <h2>Keyboard Shortcuts</h2>
+          <p>Quick controls without even touching the bottom overlay bar.</p>
+        </div>
+
+        <div class="shortcuts-grid">
+          <div class="shortcut-card">
+            <kbd>&#8984;F / Double-click</kbd>
+            <span>Toggle Fullscreen</span>
+          </div>
+          <div class="shortcut-card">
+            <kbd>&#8984;M</kbd>
+            <span>Mute / Unmute Audio</span>
+          </div>
+          <div class="shortcut-card">
+            <kbd>H</kbd>
+            <span>Pin / Unpin Controls</span>
+          </div>
+          <div class="shortcut-card">
+            <kbd>&#8984;R</kbd>
+            <span>Refresh Devices</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>CaptureViewer (Mac) &middot; Released under the MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/derricktreul/CaptureViewer-Mac" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/derricktreul/CaptureViewer-Mac/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (async () => {
+      try {
+        const res = await fetch("https://api.github.com/repos/derricktreul/CaptureViewer-Mac/releases/latest", {
+          headers: { Accept: "application/vnd.github+json" }
+        });
+        if (!res.ok) return;
+        const release = await res.json();
+        const dmg = (release.assets || []).find((a) => a.name && a.name.endsWith(".dmg"));
+        const downloadUrl = (dmg && dmg.browser_download_url) || release.html_url;
+        if (downloadUrl) {
+          document.getElementById("hero-download-btn").href = downloadUrl;
+          document.getElementById("nav-download-btn").href = downloadUrl;
+        }
+        if (release.tag_name) {
+          document.getElementById("release-version-badge").textContent = release.tag_name;
+        }
+      } catch (_) {
+        // Keep fallback /releases/latest link.
+      }
+    })();
+  </script>
+</body>
+</html>
