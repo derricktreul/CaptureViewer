@@ -3,8 +3,14 @@ name: Build macOS Universal App
 on:
   push:
     branches: [ main ]
+    paths:
+      - 'macos/**'
+      - '.github/workflows/build-macos.yml'
   pull_request:
     branches: [ main ]
+    paths:
+      - 'macos/**'
+      - '.github/workflows/build-macos.yml'
   workflow_dispatch:
 
 jobs:

@@ -1,8 +1,8 @@
-# CaptureViewer (Mac)
+# CaptureViewer
 
-macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio
+Low-latency capture card monitor for streaming to Discord with audio (macOS available now; Windows planned).
 
-**[Download Latest Release (.dmg)](https://github.com/derricktreul/CaptureViewer-Mac/releases/latest)**
+**[Download Latest Release (.dmg)](https://github.com/derricktreul/CaptureViewer/releases/latest)**
 
 ![CaptureViewer Screenshot](docs/screenshot.png)
 
@@ -65,6 +65,8 @@ Installing **CaptureViewer Silent Output** asks for your macOS administrator pas
 | `⌘R` | Refresh Video & Audio Devices |
 
 ## Building from Source
+
+### macOS
 
 ```bash
 cd macos

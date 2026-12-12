@@ -167,6 +167,17 @@ img {
   background: rgba(255, 255, 255, 0.09);
 }
 
+.btn-disabled {
+  color: var(--text-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--border);
+  cursor: default;
+}
+
+.btn-disabled:hover {
+  transform: none;
+}
+
 .version-pill {
   font-size: 0.76rem;
   font-weight: 600;

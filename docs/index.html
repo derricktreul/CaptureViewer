@@ -3,30 +3,30 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CaptureViewer (Mac) — Low-Latency Capture Card Monitor &amp; Discord Audio</title>
+  <title>CaptureViewer — Low-Latency Capture Card Monitor &amp; Discord Audio</title>
   <meta
     name="description"
-    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
   />
 
   <!-- Open Graph / Discord Link Preview -->
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://derricktreul.github.io/CaptureViewer-Mac/" />
-  <meta property="og:title" content="CaptureViewer (Mac)" />
+  <meta property="og:url" content="https://derricktreul.github.io/CaptureViewer/" />
+  <meta property="og:title" content="CaptureViewer" />
   <meta
     property="og:description"
-    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
   />
-  <meta property="og:image" content="https://derricktreul.github.io/CaptureViewer-Mac/screenshot.png" />
+  <meta property="og:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="CaptureViewer (Mac)" />
+  <meta name="twitter:title" content="CaptureViewer" />
   <meta
     name="twitter:description"
-    content="macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio."
+    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
   />
-  <meta name="twitter:image" content="https://derricktreul.github.io/CaptureViewer-Mac/screenshot.png" />
+  <meta name="twitter:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
   <link rel="icon" type="image/png" href="app-icon.png" />
   <link rel="stylesheet" href="styles.css" />
@@ -37,7 +37,6 @@
       <a href="#" class="brand">
         <img src="app-icon.png" alt="CaptureViewer icon" />
         <span>CaptureViewer</span>
-        <span class="mac-badge">Mac</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary">
@@ -50,7 +49,7 @@
       <div class="nav-actions">
         <a
           class="btn btn-secondary btn-sm"
-          href="https://github.com/derricktreul/CaptureViewer-Mac"
+          href="https://github.com/derricktreul/CaptureViewer"
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -59,7 +58,7 @@
         <a
           id="nav-download-btn"
           class="btn btn-primary btn-sm"
-          href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest"
+          href="https://github.com/derricktreul/CaptureViewer/releases/latest"
         >
           Download
         </a>
@@ -73,24 +72,27 @@
         <img class="hero-icon" src="app-icon.png" alt="CaptureViewer app icon" />
         <h1>
           <span class="gradient-text">Low-Latency Capture Card</span><br />
-          Viewer for macOS
+          Viewer &amp; Discord Streamer
         </h1>
         <p class="hero-subtitle">
-          macOS app for low latency monitoring of a capture card. Includes a Silent Output audio device so you can stream your capture card to Discord with audio.
+          Low-latency monitoring of a capture card on macOS, with a Silent Output audio device so you can stream your capture card to Discord with audio.
         </p>
 
         <div class="hero-cta">
           <a
             id="hero-download-btn"
             class="btn btn-primary"
-            href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest"
+            href="https://github.com/derricktreul/CaptureViewer/releases/latest"
           >
             Download for macOS
             <span id="release-version-badge" class="version-pill">Latest</span>
           </a>
+          <span class="btn btn-disabled" aria-disabled="true">
+            Windows (Coming Soon)
+          </span>
           <a
             class="btn btn-secondary"
-            href="https://github.com/derricktreul/CaptureViewer-Mac"
+            href="https://github.com/derricktreul/CaptureViewer"
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -262,11 +264,11 @@
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>CaptureViewer (Mac) &middot; Released under the MIT License</span>
+      <span>CaptureViewer &middot; Released under the MIT License</span>
       <div class="footer-links">
-        <a href="https://github.com/derricktreul/CaptureViewer-Mac" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/derricktreul/CaptureViewer-Mac/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
-        <a href="https://github.com/derricktreul/CaptureViewer-Mac/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+        <a href="https://github.com/derricktreul/CaptureViewer" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/derricktreul/CaptureViewer/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/derricktreul/CaptureViewer/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
       </div>
     </div>
   </footer>
@@ -274,7 +276,7 @@
   <script>
     (async () => {
       try {
-        const res = await fetch("https://api.github.com/repos/derricktreul/CaptureViewer-Mac/releases/latest", {
+        const res = await fetch("https://api.github.com/repos/derricktreul/CaptureViewer/releases/latest", {
           headers: { Accept: "application/vnd.github+json" }
         });
         if (!res.ok) return;
