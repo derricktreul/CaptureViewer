@@ -1,0 +1,17 @@
+# Build artifacts
+macos/.build/
+macos/build/
+macos/dist/
+*.dmg
+*.zip
+DerivedData/
+
+# SwiftPM / Xcode
+.swiftpm/
+*.xcodeproj/
+*.xcworkspace/
+
+# macOS Finder / editor junk
+.DS_Store
+*.swp
+*~

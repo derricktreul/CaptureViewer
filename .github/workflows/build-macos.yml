@@ -1,0 +1,44 @@
+name: Build macOS Universal App
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build universal CaptureViewer.app
+        working-directory: macos
+        run: |
+          chmod +x build-app.sh
+          UNIVERSAL=1 ./build-app.sh
+
+      - name: Verify plists, universal binaries, and signatures
+        working-directory: macos
+        run: |
+          plutil -lint CaptureViewer.entitlements
+          plutil -lint build/CaptureViewer.app/Contents/Info.plist
+          plutil -lint build/CaptureViewer.app/Contents/PlugIns/CaptureViewerSink.driver/Contents/Info.plist
+          lipo -info build/CaptureViewer.app/Contents/MacOS/CaptureViewer | grep -q "arm64"
+          lipo -info build/CaptureViewer.app/Contents/MacOS/CaptureViewer | grep -q "x86_64"
+          lipo -info build/CaptureViewer.app/Contents/PlugIns/CaptureViewerSink.driver/Contents/MacOS/CaptureViewerSink | grep -q "arm64"
+          lipo -info build/CaptureViewer.app/Contents/PlugIns/CaptureViewerSink.driver/Contents/MacOS/CaptureViewerSink | grep -q "x86_64"
+          codesign --verify --deep --strict --verbose=2 build/CaptureViewer.app
+
+      - name: Package zip artifact
+        working-directory: macos/build
+        run: ditto -c -k --keepParent CaptureViewer.app CaptureViewer-macos-universal.zip
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaptureViewer-macos-universal
+          path: macos/build/CaptureViewer-macos-universal.zip
