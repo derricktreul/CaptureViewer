@@ -14,7 +14,7 @@ namespace CaptureViewer.Services;
 /// Native Windows Media Foundation (IMFSourceReader + MF_LOW_LATENCY) video capture engine
 /// feeding directly into <see cref="D3D11VideoRenderer"/> on a dedicated high-priority thread.
 /// </summary>
-public sealed unsafe class VideoCaptureEngine : IDisposable
+public sealed class VideoCaptureEngine : IDisposable
 {
     private const uint FirstVideoStreamIndex = 0xFFFFFFFC; // MF_SOURCE_READER_FIRST_VIDEO_STREAM
 
@@ -49,13 +49,18 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         StartDeviceWatcher();
     }
 
-    public async Task<IReadOnlyList<VideoDeviceOption>> EnumerateDevicesAsync()
+    public Task<IReadOnlyList<VideoDeviceOption>> EnumerateDevicesAsync()
     {
-        return await Task.Run(() =>
-        {
-            var results = new List<VideoDeviceOption>();
-            PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED);
+        return Task.Run(EnumerateDevicesNative);
+    }
 
+    private static unsafe IReadOnlyList<VideoDeviceOption> EnumerateDevicesNative()
+    {
+        var results = new List<VideoDeviceOption>();
+        bool coInit = PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED).Succeeded;
+
+        try
+        {
             IMFAttributes* attrs = null;
             if (PInvoke.MFCreateAttributes(&attrs, 1).Failed || attrs == null)
             {
@@ -117,7 +122,14 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
             return results
                 .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
-        });
+        }
+        finally
+        {
+            if (coInit)
+            {
+                PInvoke.CoUninitialize();
+            }
+        }
     }
 
     public async Task<(IReadOnlyList<VideoFormatOption> Formats, string? ErrorMessage)> StartAsync(
@@ -191,7 +203,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         return Task.CompletedTask;
     }
 
-    private void CaptureLoop(
+    private unsafe void CaptureLoop(
         string deviceId,
         string? requestedFormatId,
         TaskCompletionSource<(IReadOnlyList<VideoFormatOption>, string?)> readyTcs,
@@ -331,7 +343,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private IMFMediaSource* CreateDeviceMediaSource(string symbolicLink)
+    private unsafe IMFMediaSource* CreateDeviceMediaSource(string symbolicLink)
     {
         IMFAttributes* attrs = null;
         if (PInvoke.MFCreateAttributes(&attrs, 2).Failed || attrs == null)
@@ -371,7 +383,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private IMFSourceReader* CreateLowLatencyReader(IMFMediaSource* mediaSource)
+    private unsafe IMFSourceReader* CreateLowLatencyReader(IMFMediaSource* mediaSource)
     {
         IMFAttributes* attrs = null;
         if (PInvoke.MFCreateAttributes(&attrs, 4).Failed || attrs == null)
@@ -410,7 +422,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private static List<FormatEntry> EnumerateNativeFormats(IMFSourceReader* reader)
+    private static unsafe List<FormatEntry> EnumerateNativeFormats(IMFSourceReader* reader)
     {
         var grouped = new Dictionary<(uint Width, uint Height, int RoundedFps), (int Rank, FormatEntry Entry)>();
 
@@ -523,7 +535,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
             .First();
     }
 
-    private static void ApplyNativeAndOutputType(IMFSourceReader* reader, FormatEntry target, out DXGI_FORMAT outputDxgi)
+    private static unsafe void ApplyNativeAndOutputType(IMFSourceReader* reader, FormatEntry target, out DXGI_FORMAT outputDxgi)
     {
         // Set device native capture resolution/FPS/subtype first
         IMFMediaType* nativeType = null;
@@ -594,7 +606,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private static bool TrySetMatchingNativeType(IMFSourceReader* reader, FormatEntry target)
+    private static unsafe bool TrySetMatchingNativeType(IMFSourceReader* reader, FormatEntry target)
     {
         for (uint i = 0; ; i++)
         {
@@ -637,7 +649,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         return false;
     }
 
-    private static DXGI_FORMAT ConfigureFallbackOutputType(IMFSourceReader* reader, out uint width, out uint height, out string formatName)
+    private static unsafe DXGI_FORMAT ConfigureFallbackOutputType(IMFSourceReader* reader, out uint width, out uint height, out string formatName)
     {
         width = 0;
         height = 0;
@@ -659,7 +671,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         return DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
     }
 
-    private static bool TrySetOutputSubtype(IMFSourceReader* reader, Guid subtype)
+    private static unsafe bool TrySetOutputSubtype(IMFSourceReader* reader, Guid subtype)
     {
         IMFMediaType* outType = null;
         if (PInvoke.MFCreateMediaType(&outType).Failed || outType == null)
@@ -685,7 +697,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private static void QueryActiveMediaFormat(IMFSourceReader* reader, ref uint width, ref uint height, ref DXGI_FORMAT dxgiFormat)
+    private static unsafe void QueryActiveMediaFormat(IMFSourceReader* reader, ref uint width, ref uint height, ref DXGI_FORMAT dxgiFormat)
     {
         IMFMediaType* current = null;
         if (reader->GetCurrentMediaType(FirstVideoStreamIndex, &current).Failed || current == null)
@@ -721,7 +733,7 @@ public sealed unsafe class VideoCaptureEngine : IDisposable
         }
     }
 
-    private static string? GetAllocatedString(IMFActivate* activate, Guid key)
+    private static unsafe string? GetAllocatedString(IMFActivate* activate, Guid key)
     {
         PWSTR str = default;
         uint len = 0;
