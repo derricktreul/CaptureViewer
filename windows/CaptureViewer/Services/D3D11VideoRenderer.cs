@@ -456,7 +456,7 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         _backBuffer = backBuf;
 
         ID3D11RenderTargetView* rtv = null;
-        hr = _d3d11Device->CreateRenderTargetView((ID3D11Resource*)_backBuffer, null, &rtv);
+        hr = _d3d11Device->CreateRenderTargetView((ID3D11Resource*)_backBuffer, (D3D11_RENDER_TARGET_VIEW_DESC*)null, &rtv);
         if (hr.Failed || rtv == null)
         {
             LastError = $"CreateRenderTargetView failed (0x{hr.Value:X8}).";
