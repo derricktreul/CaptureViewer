@@ -56,7 +56,7 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         Initialize();
     }
 
-    public IMFDXGIDeviceManager* DxgiDeviceManager => _dxgiDeviceManager;
+    internal IMFDXGIDeviceManager* DxgiDeviceManager => _dxgiDeviceManager;
 
     private void Initialize()
     {
@@ -170,7 +170,7 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         _d3d9Device = d3d9Dev;
     }
 
-    public bool RenderSample(IMFSample* sample, uint width, uint height, DXGI_FORMAT sourceFormat)
+    internal bool RenderSample(IMFSample* sample, uint width, uint height, DXGI_FORMAT sourceFormat)
     {
         if (_disposed || sample == null || width == 0 || height == 0)
         {
