@@ -3,6 +3,7 @@ name: Build Windows
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
     paths:
       - 'windows/**'
       - '.github/workflows/build-windows.yml'
@@ -11,6 +12,14 @@ on:
     paths:
       - 'windows/**'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub Release tag (e.g. v1.0.0) to upload CaptureViewer.exe to'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -39,3 +48,41 @@ jobs:
         with:
           name: CaptureViewer-windows-x64
           path: windows/dist/CaptureViewer.exe
+
+      - name: Publish Windows executable to GitHub Release
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = ""
+          if ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG
+          } elseif ($env:REF_TYPE -eq "tag" -and $env:REF_NAME -like "v*") {
+            $tag = $env:REF_NAME
+          } else {
+            $existing = gh release view v1.0.0 --json assets --jq '.assets[].name' 2>$null
+            if ($LASTEXITCODE -eq 0 -and -not ($existing -contains "CaptureViewer-1.0.0-windows-x64.exe")) {
+              $tag = "v1.0.0"
+            }
+          }
+
+          if (-not $tag) {
+            Write-Host "No release upload needed for this run."
+            exit 0
+          }
+
+          $ver = $tag.TrimStart("v")
+          $assetPath = "windows/dist/CaptureViewer-$ver-windows-x64.exe"
+          Copy-Item "windows/dist/CaptureViewer.exe" $assetPath -Force
+
+          gh release view $tag 1>$null 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $assetPath --title $tag --generate-notes
+          } else {
+            gh release upload $tag $assetPath --clobber
+          }

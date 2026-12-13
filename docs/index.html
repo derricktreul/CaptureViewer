@@ -6,7 +6,7 @@
   <title>CaptureViewer — Low-Latency Capture Card Monitor &amp; Discord Audio</title>
   <meta
     name="description"
-    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
+    content="A fast, lightweight capture card viewer for macOS and Windows. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
 
   <!-- Open Graph / Discord Link Preview -->
@@ -15,7 +15,7 @@
   <meta property="og:title" content="CaptureViewer" />
   <meta
     property="og:description"
-    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
+    content="A fast, lightweight capture card viewer for macOS and Windows. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
   <meta property="og:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
@@ -24,7 +24,7 @@
   <meta name="twitter:title" content="CaptureViewer" />
   <meta
     name="twitter:description"
-    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
+    content="A fast, lightweight capture card viewer for macOS and Windows. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
   <meta name="twitter:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
@@ -68,7 +68,7 @@
           Ready for Discord
         </h1>
         <p class="hero-subtitle">
-          A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio.
+          A fast, lightweight capture card viewer for macOS and Windows. Watch your console or camera with low latency and stream straight to Discord with audio.
         </p>
 
         <div class="hero-cta">
@@ -80,9 +80,14 @@
             Download for macOS
             <span id="release-version-badge" class="version-pill">Latest</span>
           </a>
-          <span class="btn btn-disabled" aria-disabled="true">
-            Windows (Coming Soon)
-          </span>
+          <a
+            id="hero-windows-btn"
+            class="btn btn-primary"
+            href="https://github.com/derricktreul/CaptureViewer/releases/latest"
+          >
+            Download for Windows
+            <span id="windows-version-badge" class="version-pill">Latest</span>
+          </a>
           <a
             class="btn btn-secondary"
             href="https://github.com/derricktreul/CaptureViewer"
@@ -94,7 +99,7 @@
         </div>
 
         <p class="hero-meta">
-          macOS 14+ &middot; Apple Silicon &amp; Intel &middot; Free &amp; Open Source
+          macOS 14+ (Apple Silicon &amp; Intel) &middot; Windows 10/11 (x64) &middot; Free &amp; Open Source
         </p>
 
         <div class="hero-screenshot-wrap">
@@ -110,7 +115,7 @@
       <div class="container">
         <div class="section-header">
           <h2>Built for Smooth Monitoring &amp; Streaming</h2>
-          <p>Lightweight, native macOS design focused on getting your capture feed on screen cleanly with zero clutter.</p>
+          <p>Lightweight, native design for macOS and Windows focused on getting your capture feed on screen cleanly with zero clutter.</p>
         </div>
 
         <div class="features-grid">
@@ -159,8 +164,8 @@
                 <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
               </svg>
             </div>
-            <h3>Built-In Silent Output</h3>
-            <p>Stream full game audio to your friends on Discord without hearing double audio or local playback yourself.</p>
+            <h3>Flexible Audio Routing</h3>
+            <p>Includes a built-in Silent Output on macOS and flexible output selection on Windows so Discord captures game audio cleanly.</p>
           </article>
 
           <article class="card">
@@ -211,10 +216,10 @@
             <div id="discord" class="discord-box">
               <h3>Built for Discord Streaming</h3>
               <p>
-                With <strong>CaptureViewer Silent Output</strong>, Discord captures clean, full-volume game audio while your Mac stays completely quiet—no echo if you're already listening through your console or mixer.
+                Use <strong>CaptureViewer Silent Output</strong> on macOS (or route to an unused/secondary output on Windows) so Discord captures full-volume game audio without echo while you listen directly on your console or mixer.
               </p>
               <p>
-                Prefer listening through your Mac? Route audio straight to your speakers or headphones anytime.
+                Prefer listening through your computer? Route audio straight to your speakers or headphones anytime.
               </p>
             </div>
           </div>
@@ -242,14 +247,26 @@
         });
         if (!res.ok) return;
         const release = await res.json();
-        const dmg = (release.assets || []).find((a) => a.name && a.name.endsWith(".dmg"));
-        const downloadUrl = (dmg && dmg.browser_download_url) || release.html_url;
-        if (downloadUrl) {
-          document.getElementById("hero-download-btn").href = downloadUrl;
-          document.getElementById("nav-download-btn").href = downloadUrl;
+        const assets = release.assets || [];
+        const dmg = assets.find((a) => a.name && a.name.endsWith(".dmg"));
+        const exe = assets.find((a) => a.name && a.name.endsWith(".exe"));
+        const macUrl = (dmg && dmg.browser_download_url) || release.html_url;
+        const winUrl = (exe && exe.browser_download_url) || release.html_url;
+        const isWindows = /Windows/i.test(navigator.userAgent || "");
+
+        if (macUrl) {
+          document.getElementById("hero-download-btn").href = macUrl;
+        }
+        if (winUrl) {
+          document.getElementById("hero-windows-btn").href = winUrl;
+        }
+        const navUrl = isWindows ? winUrl : macUrl;
+        if (navUrl) {
+          document.getElementById("nav-download-btn").href = navUrl;
         }
         if (release.tag_name) {
           document.getElementById("release-version-badge").textContent = release.tag_name;
+          document.getElementById("windows-version-badge").textContent = release.tag_name;
         }
       } catch (_) {
         // Keep fallback /releases/latest link.

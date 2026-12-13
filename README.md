@@ -1,34 +1,35 @@
 # CaptureViewer
 
-Low-latency capture card monitor for streaming to Discord with audio (macOS available now; Windows planned).
+Low-latency capture card monitor for macOS and Windows, built for live monitoring and streaming straight to Discord with audio.
 
-**[Download Latest Release (.dmg)](https://github.com/derricktreul/CaptureViewer/releases/latest)**
+**[Download Latest Release (macOS `.dmg` &amp; Windows `.exe`)](https://github.com/derricktreul/CaptureViewer/releases/latest)** &middot; **[Project Website](https://derricktreul.github.io/CaptureViewer/)**
 
 ![CaptureViewer Screenshot](docs/screenshot.png)
 
 ## Features
 
-- **Low-latency live video:** Renders incoming capture card frames directly with hardware acceleration for smooth, responsive playback.
-- **Resolution & FPS selection:** Automatically chooses the best 60 fps mode in **Auto (Best 60fps)** or lets you pick a specific resolution and frame rate, with a live FPS readout in Settings.
-- **Multichannel audio device support:** Supports multichannel audio devices, letting you select any stereo channel pair and check active signal with live L/R level bars.
-- **Built-in silent audio output (one-click install):** Installs **CaptureViewer Silent Output** directly from Settings so Discord captures full-volume audio from CaptureViewer without playing it through your speakers or headphones.
+- **Low-latency live video:** Hardware-accelerated capture and GPU rendering for crisp, responsive gameplay with minimal lag.
+- **Resolution &amp; FPS selection:** Automatically picks the highest-resolution 60 fps mode in **Auto (Best 60fps)** or lets you select an explicit mode, with a live resolution, FPS, and pixel format readout.
+- **Multichannel audio support:** Works with multichannel audio interfaces—choose any adjacent stereo channel pair (`Ch 1–2`, `Ch 3–4`, etc.) and verify signal with live L/R level meters.
+- **Discord-ready audio routing:** Built-in **CaptureViewer Silent Output** installer on macOS (or secondary output routing on Windows) lets Discord capture clean app audio without local echo.
 - **Audio Delay slider (0–250 ms):** Fine-tune audio/video sync in 5 ms steps.
-- **Auto-hiding controls & cursor:** Overlay bar and mouse cursor fade out automatically after 2.5 seconds of inactivity so friends only see your stream.
-- **Remembered preferences & awake display:** Saves your device, format, channel, output, and delay settings across launches and keeps your display awake while capturing.
+- **Auto-hiding controls &amp; cursor:** Bottom overlay pill and mouse cursor disappear automatically after 2.5 seconds of inactivity.
+- **Saved setup &amp; awake display:** Remembers device, resolution, channel pair, output, volume, delay, and Fit/Fill choices across launches and keeps your display awake while capturing.
 
 ## Requirements
 
-- **macOS 14.0 (Sonoma)** or later (Universal binary: Apple Silicon `arm64` + Intel `x86_64`)
+- **macOS:** macOS 14.0 (Sonoma) or later (Universal binary: Apple Silicon `arm64` + Intel `x86_64`)
+- **Windows:** Windows 10/11 (`x64`)
 - A UVC capture card or USB video source (and its audio input, if applicable)
 
 ## Usage
 
-1. Launch **CaptureViewer.app** and grant **Camera** and **Microphone** permissions when prompted (macOS classifies all audio inputs, including capture card audio, under Microphone).
-2. Move your mouse to reveal the auto-hiding bottom control bar (it fades out along with the cursor after 2.5 seconds of inactivity):
-   - **Speaker button (`⌘M`):** Mute or unmute audio output.
+1. Launch **CaptureViewer** (on macOS, grant **Camera** and **Microphone** permissions when prompted).
+2. Move your mouse to reveal the auto-hiding bottom control bar (fades out with the cursor after 2.5 seconds of inactivity):
+   - **Speaker button (`⌘M` / `Ctrl+M`):** Mute or unmute audio output.
    - **Volume slider:** Adjust output playback volume.
    - **Fit / Fill button:** Toggle between Aspect Fit (letterboxed, full frame visible) and Aspect Fill (edge-to-edge, cropped to window aspect ratio).
-   - **Fullscreen button (`⌘F` or double-click):** Enter or exit macOS fullscreen.
+   - **Fullscreen button (`⌘F` / `F11` / `Ctrl+F` / Double-click):** Toggle fullscreen.
    - **Pin button (`H`):** Keep the control bar visible or let it auto-hide.
    - **Settings button (gear):** Open capture and audio configuration.
 
@@ -37,32 +38,39 @@ Low-latency capture card monitor for streaming to Discord with audio (macOS avai
 <img src="docs/settings.jpg" alt="Capture Settings" width="350" />
 
 - **Video Source:** Select your capture card or camera.
-- **Resolution & FPS:** Choose **Auto (Best 60fps)** to automatically select the highest-resolution 60 fps mode, or pick an explicit resolution and frame rate. A live readout below shows the active resolution and delivered FPS.
+- **Resolution &amp; FPS:** Choose **Auto (Best 60fps)** to automatically select the highest-resolution 60 fps mode, or pick a specific resolution and frame rate. A live readout below displays active resolution, delivered FPS, and pixel format.
 - **Audio Input:** Select your capture card's audio input, or **None (Video Only)** to disable audio capture.
-- **Audio Channels:** Pick the stereo input channel pair (`Ch 1–2`, `Ch 3–4`, etc.) on single- or multi-channel audio devices. The live **L / R** level bars directly below confirm incoming audio signal.
-- **Audio Output:** Choose where CaptureViewer plays audio—**System Default**, your speakers/headphones, or **CaptureViewer Silent Output**.
-- **Install / Uninstall Silent Output:** Installs (or removes) the built-in **CaptureViewer Silent Output** device, making it selectable in the **Audio Output** picker.
-- **Audio Delay (0–250 ms):** Adjust audio delay in 5 ms steps if you need to fine-tune audio/video sync.
-- **Refresh (`⌘R`):** Re-scan connected video and audio devices.
+- **Audio Channels:** Pick the stereo input channel pair (`Ch 1–2`, `Ch 3–4`, etc.) on single- or multi-channel audio devices. Live **L / R** meters below confirm incoming audio signal.
+- **Audio Output:** Choose where CaptureViewer sends audio—**System Default**, your speakers/headphones, or (on macOS) **CaptureViewer Silent Output**.
+- **Install / Uninstall Silent Output (macOS):** Installs or removes the bundled virtual output device directly from Settings.
+- **Audio Delay (0–250 ms):** Adjust audio delay in 5 ms steps to align audio and video.
+- **Refresh (`⌘R` / `F5` / `Ctrl+R`):** Re-scan connected video and audio devices.
 
 ## Streaming to Discord
 
-In CaptureViewer **Settings**, set **Audio Output** to **CaptureViewer Silent Output** (click **Install Silent Output** first if you haven't yet), leave the volume slider at **100%**, and make sure it is unmuted.
-
-This lets Discord capture CaptureViewer's full-volume audio even if you already monitor audio directly on your capture hardware or prefer not to hear duplicate playback locally. If you want to hear audio through CaptureViewer too, simply select your headphones or speakers as **Audio Output** instead.
-
-### About Silent Output
-
-Installing **CaptureViewer Silent Output** asks for your macOS administrator password once so macOS can register the virtual audio output device. It is output-only (no extra microphone is added), macOS won't automatically switch your system sound to it, and you can remove it anytime via **Uninstall** in Settings.
+- **macOS:** In **Settings**, click **Install Silent Output**, select **CaptureViewer Silent Output** as **Audio Output**, keep the in-app volume slider at **100%** and unmuted, then share CaptureViewer in Discord with **Share Audio** enabled. Discord receives full-volume game audio even if your Mac stays quiet.
+- **Windows:** Leave CaptureViewer's in-app volume up and unmuted, then share the CaptureViewer application window in Discord. To stream audio to Discord without hearing local playback, select an unused/secondary playback device under **Audio Output** (otherwise choose your headphones or speakers to monitor locally).
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `⌘F` or Double-click | Toggle Fullscreen |
-| `⌘M` | Mute / Unmute Audio |
-| `H` | Pin / Unpin Overlay Controls |
-| `⌘R` | Refresh Video & Audio Devices |
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Toggle Fullscreen | `⌘F` or Double-click | `F11`, `Ctrl+F`, or Double-click |
+| Mute / Unmute Audio | `⌘M` | `Ctrl+M` |
+| Pin / Unpin Overlay Controls | `H` | `H` |
+| Refresh Video &amp; Audio Devices | `⌘R` | `F5` or `Ctrl+R` |
+
+## Technical Architecture
+
+### macOS (`macos/`)
+
+- **Video (`AVFoundation` + `Metal`):** Captures native pixel buffers (`NV12` / `420v`, `YUY2` / `2vuy`, or `BGRA`) via `AVCaptureSession` + `AVCaptureVideoDataOutput` and locks the capture device to the chosen resolution and frame rate. Incoming `CVPixelBuffer` textures are bound with zero CPU copies into `CVMetalTextureCache` and converted/scaled directly on the GPU via custom Metal YCbCr/BGRA fragment shaders onto a `CAMetalLayer`, with a single-frame semaphore drop guard to prevent CoreMedia queue buildup.
+- **Audio (`CoreAudio` + HAL Driver):** Reads arbitrary multichannel PCM/Float32 streams from an `AudioUnit` (AUHAL) input callback, extracts the selected stereo channel pair into a lock-guarded `StereoAudioRingBuffer` (`Float32`, 0–250 ms configurable delay with startup priming and drift/underrun protection), and renders cleanly to an output `AudioUnit`. Bundled under `macos/Driver/CaptureViewerSink.c` is a C CoreAudio Audio Server Plug-in (`CaptureViewerSink.driver`) installed on demand into `/Library/Audio/Plug-Ins/HAL/`.
+
+### Windows (`windows/`)
+
+- **Video (`Media Foundation` + `Direct3D 11` + `DXGI`):** Enumerates and opens UVC devices via native `MFEnumDeviceSources`, `MFCreateDeviceSource`, and `IMFSourceReader` configured with `MF_LOW_LATENCY`, hardware transforms, and an `IMFDXGIDeviceManager` on a dedicated `AboveNormal` MTA capture thread. Native `NV12`, `YUY2`, and `BGRA` frames feed directly into an `ID3D11VideoProcessor` (`VideoProcessorBlt`, with opaque alpha and Fit/Fill source/destination rects) targeting a DXGI flip-model swap chain (`IDXGISwapChain1`, `DXGI_SWAP_EFFECT_FLIP_DISCARD`) presented directly with `Present(0, 0)` inside a Win32 `HwndHost` (`D3D11VideoHost`), with WPF `Popup` overlays floating above the swap chain.
+- **Audio (`WASAPI` via `NAudio`):** Captures shared-mode multichannel audio with `WasapiCapture` (`16`/`24`/`32`-bit PCM or IEEE Float, `WaveFormatExtensible` aware), extracts the chosen stereo pair into a thread-safe `StereoAudioRingBuffer` (0–250 ms delay + peak metering), converts sample rates via `WdlResamplingSampleProvider` when capture and output rates differ, and wraps output in a custom `MixFormatWaveProvider` matching the render endpoint's exact native `MixFormat` for direct shared-mode `WasapiOut` playback. Endpoint hot-plugging and default-output changes are tracked via `IMMNotificationClient`.
 
 ## Building from Source
 
