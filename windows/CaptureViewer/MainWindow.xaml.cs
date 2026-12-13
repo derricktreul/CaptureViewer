@@ -90,6 +90,8 @@ public partial class MainWindow : Window
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
         _idleTimer.Stop();
+        VideoHost.HideCursor = false;
+        Cursor = Cursors.Arrow;
         ControlPillPopup.IsOpen = false;
         SettingsPopup.IsOpen = false;
 
@@ -134,6 +136,8 @@ public partial class MainWindow : Window
     private void MainWindow_Deactivated(object? sender, EventArgs e)
     {
         _idleTimer.Stop();
+        VideoHost.HideCursor = false;
+        Cursor = Cursors.Arrow;
         SettingsToggleButton.IsChecked = false;
         ControlPillPopup.IsOpen = false;
     }
@@ -408,6 +412,11 @@ public partial class MainWindow : Window
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
+        if (VideoHost.IsCursorOverVideo())
+        {
+            return;
+        }
+
         HideControlsIfAllowed();
     }
 
@@ -505,7 +514,7 @@ public partial class MainWindow : Window
 
         _controlsVisible = false;
         ControlPillPopup.IsOpen = false;
-        if (IsMouseOver)
+        if (IsMouseOver || VideoHost.IsCursorOverVideo())
         {
             Cursor = Cursors.None;
             VideoHost.HideCursor = true;

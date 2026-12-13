@@ -19,6 +19,7 @@ public sealed class D3D11VideoHost : HwndHost
     private const int WmMouseMove = 0x0200;
     private const int WmLButtonDown = 0x0201;
     private const int WmLButtonDblClk = 0x0203;
+    private const int IdcArrow = 32512;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect
@@ -27,6 +28,13 @@ public sealed class D3D11VideoHost : HwndHost
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
     }
 
     [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -54,16 +62,49 @@ public sealed class D3D11VideoHost : HwndHost
     private static extern IntPtr SetCursor(IntPtr hCursor);
 
     [DllImport("user32.dll")]
+    private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(NativePoint point);
+
+    [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
 
     private IntPtr _hwnd;
+    private bool _hideCursor;
     private int _lastX = int.MinValue;
     private int _lastY = int.MinValue;
     private long _lastClickTick;
     private int _lastClickX;
     private int _lastClickY;
 
-    public bool HideCursor { get; set; }
+    public bool HideCursor
+    {
+        get => _hideCursor;
+        set
+        {
+            if (_hideCursor == value)
+            {
+                return;
+            }
+
+            _hideCursor = value;
+            if (IsCursorOverVideo())
+            {
+                SetCursor(value ? IntPtr.Zero : LoadCursor(IntPtr.Zero, new IntPtr(IdcArrow)));
+            }
+        }
+    }
+
+    public bool IsCursorOverVideo()
+    {
+        return _hwnd != IntPtr.Zero &&
+               GetCursorPos(out NativePoint pt) &&
+               WindowFromPoint(pt) == _hwnd;
+    }
 
     public event Action<IntPtr, uint, uint>? SurfaceReady;
     public event Action<uint, uint>? SurfaceResized;
