@@ -6,7 +6,7 @@
   <title>CaptureViewer — Low-Latency Capture Card Monitor &amp; Discord Audio</title>
   <meta
     name="description"
-    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
+    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
 
   <!-- Open Graph / Discord Link Preview -->
@@ -15,7 +15,7 @@
   <meta property="og:title" content="CaptureViewer" />
   <meta
     property="og:description"
-    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
+    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
   <meta property="og:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
@@ -24,7 +24,7 @@
   <meta name="twitter:title" content="CaptureViewer" />
   <meta
     name="twitter:description"
-    content="Low-latency capture card viewer with a Silent Output audio device for streaming to Discord with audio. Available for macOS; Windows coming soon."
+    content="A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio."
   />
   <meta name="twitter:image" content="https://derricktreul.github.io/CaptureViewer/screenshot.png" />
 
@@ -38,13 +38,6 @@
         <img src="app-icon.png" alt="CaptureViewer icon" />
         <span>CaptureViewer</span>
       </a>
-
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#features">Features</a>
-        <a href="#settings">Settings</a>
-        <a href="#discord">Discord</a>
-        <a href="#shortcuts">Shortcuts</a>
-      </nav>
 
       <div class="nav-actions">
         <a
@@ -71,11 +64,11 @@
       <div class="container">
         <img class="hero-icon" src="app-icon.png" alt="CaptureViewer app icon" />
         <h1>
-          <span class="gradient-text">Low-Latency Capture Card</span><br />
-          Viewer &amp; Discord Streamer
+          <span class="gradient-text">Your Capture Card,</span><br />
+          Ready for Discord
         </h1>
         <p class="hero-subtitle">
-          Low-latency monitoring of a capture card on macOS, with a Silent Output audio device so you can stream your capture card to Discord with audio.
+          A fast, lightweight capture card viewer for macOS. Watch your console or camera with low latency and stream straight to Discord with audio.
         </p>
 
         <div class="hero-cta">
@@ -101,7 +94,7 @@
         </div>
 
         <p class="hero-meta">
-          macOS 14.0+ &middot; Apple Silicon &amp; Intel &middot; Signed &amp; Notarized &middot; Open Source (MIT)
+          macOS 14+ &middot; Apple Silicon &amp; Intel &middot; Free &amp; Open Source
         </p>
 
         <div class="hero-screenshot-wrap">
@@ -128,7 +121,7 @@
               </svg>
             </div>
             <h3>Low-Latency Live Video</h3>
-            <p>Renders incoming capture card frames directly with hardware acceleration for responsive gameplay and monitoring.</p>
+            <p>Play directly from your capture card window with crisp, responsive video and minimal lag.</p>
           </article>
 
           <article class="card">
@@ -139,8 +132,8 @@
                 <line x1="12" y1="17" x2="12" y2="21"></line>
               </svg>
             </div>
-            <h3>Resolution &amp; 60fps Picker</h3>
-            <p>Automatically picks the best 60 fps mode in <strong>Auto (Best 60fps)</strong> or lets you select an exact resolution and frame rate.</p>
+            <h3>High Resolution &amp; High FPS</h3>
+            <p>Supports whatever high-resolution and high-frame-rate modes your capture card offers—from 60 fps up to 120 fps+.</p>
           </article>
 
           <article class="card">
@@ -155,7 +148,7 @@
               </svg>
             </div>
             <h3>Multichannel Audio Support</h3>
-            <p>Supports multichannel audio devices—pick any stereo input channel pair and verify signal with live L/R level bars.</p>
+            <p>Works great with multi-input audio interfaces—easily pick the exact channels your game audio is on.</p>
           </article>
 
           <article class="card">
@@ -167,7 +160,7 @@
               </svg>
             </div>
             <h3>Built-In Silent Output</h3>
-            <p>Install <strong>CaptureViewer Silent Output</strong> in one click so Discord captures full game audio without playing it locally.</p>
+            <p>Stream full game audio to your friends on Discord without hearing double audio or local playback yourself.</p>
           </article>
 
           <article class="card">
@@ -177,8 +170,8 @@
                 <polyline points="12 6 12 12 16 14"></polyline>
               </svg>
             </div>
-            <h3>Audio Delay Sync</h3>
-            <p>Fine-tune audio and video alignment in 5 ms steps from 0 to 250 ms whenever your capture hardware needs a slight offset.</p>
+            <h3>Audio Sync Adjustment</h3>
+            <p>Includes a quick delay slider so your audio and video stay perfectly lined up on stream.</p>
           </article>
 
           <article class="card">
@@ -188,8 +181,8 @@
                 <circle cx="12" cy="12" r="3"></circle>
               </svg>
             </div>
-            <h3>Auto-Hiding Controls &amp; Cursor</h3>
-            <p>The control bar and mouse cursor fade away after 2.5 seconds of inactivity, leaving only a clean, borderless feed.</p>
+            <h3>Distraction-Free Fullscreen</h3>
+            <p>The controls and mouse cursor fade out automatically when idle so your stream stays completely clean.</p>
           </article>
         </div>
       </div>
@@ -203,59 +196,27 @@
           </div>
 
           <div class="showcase-content">
-            <h2>Simple Controls, Saved Automatically</h2>
+            <h2>Simple Setup, Saved Automatically</h2>
             <p class="showcase-lead">
-              Every setting is remembered between launches and your display stays awake while capturing.
+              Plug in your capture card, pick your video and audio sources once, and CaptureViewer remembers everything next time you open it.
             </p>
 
             <ul class="option-list">
-              <li><strong>Video Source:</strong> Pick any connected capture card or USB camera.</li>
-              <li><strong>Resolution &amp; FPS:</strong> Use <strong>Auto (Best 60fps)</strong> or select an exact mode with a live resolution and FPS readout.</li>
-              <li><strong>Audio Input &amp; Channels:</strong> Select your audio source, pick a stereo channel pair, and confirm signal with the live L/R meter.</li>
-              <li><strong>Audio Output:</strong> Route playback to your speakers, headphones, or <strong>CaptureViewer Silent Output</strong>.</li>
-              <li><strong>Audio Delay:</strong> Dial in sync from 0 to 250 ms in 5 ms increments.</li>
+              <li><strong>Pick your video &amp; audio:</strong> Choose your capture card, preferred resolution, and audio channels in one menu.</li>
+              <li><strong>Live audio bars:</strong> See incoming left and right audio levels at a glance before you start streaming.</li>
+              <li><strong>Sync slider:</strong> Adjust audio timing anytime if your capture hardware runs slightly ahead or behind.</li>
+              <li><strong>Always ready:</strong> Saves your setup between sessions and keeps your screen awake while playing.</li>
             </ul>
 
             <div id="discord" class="discord-box">
-              <h3>Streaming to Discord</h3>
+              <h3>Built for Discord Streaming</h3>
               <p>
-                In Settings, click <strong>Install Silent Output</strong>, keep <strong>CaptureViewer Silent Output</strong> selected at <strong>100% volume</strong> and unmuted, then share the <strong>CaptureViewer</strong> window in Discord with audio enabled.
+                With <strong>CaptureViewer Silent Output</strong>, Discord captures clean, full-volume game audio while your Mac stays completely quiet—no echo if you're already listening through your console or mixer.
               </p>
               <p>
-                Want to hear the game through your Mac instead? Simply pick your headphones or speakers as the <strong>Audio Output</strong>.
-              </p>
-              <p class="silent-note">
-                <strong>About Silent Output:</strong> Installing asks once for your macOS administrator password to register the virtual output device. It is output-only (no extra microphone is added), macOS will not switch your system sound to it, and you can remove it anytime with <strong>Uninstall</strong>.
+                Prefer listening through your Mac? Route audio straight to your speakers or headphones anytime.
               </p>
             </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="shortcuts" class="section">
-      <div class="container">
-        <div class="section-header">
-          <h2>Keyboard Shortcuts</h2>
-          <p>Quick controls without even touching the bottom overlay bar.</p>
-        </div>
-
-        <div class="shortcuts-grid">
-          <div class="shortcut-card">
-            <kbd>&#8984;F / Double-click</kbd>
-            <span>Toggle Fullscreen</span>
-          </div>
-          <div class="shortcut-card">
-            <kbd>&#8984;M</kbd>
-            <span>Mute / Unmute Audio</span>
-          </div>
-          <div class="shortcut-card">
-            <kbd>H</kbd>
-            <span>Pin / Unpin Controls</span>
-          </div>
-          <div class="shortcut-card">
-            <kbd>&#8984;R</kbd>
-            <span>Refresh Devices</span>
           </div>
         </div>
       </div>
