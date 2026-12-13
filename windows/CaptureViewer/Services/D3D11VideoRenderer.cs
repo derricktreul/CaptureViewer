@@ -210,7 +210,8 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
                         {
                             try
                             {
-                                dxgiBuf->GetSubresourceIndex(out uint subIndex);
+                                uint subIndex = 0;
+                                dxgiBuf->GetSubresourceIndex(&subIndex);
                                 return BlitTextureToSharedOutput(srcTex, subIndex, width, height, sourceFormat);
                             }
                             finally
@@ -301,9 +302,9 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             Format = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
             Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT,
-            BindFlags = (uint)(D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE),
-            CPUAccessFlags = 0,
-            MiscFlags = (uint)D3D11_RESOURCE_MISC_FLAG.D3D11_RESOURCE_MISC_SHARED
+            BindFlags = D3D11_BIND_FLAG.D3D11_BIND_RENDER_TARGET | D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE,
+            CPUAccessFlags = default,
+            MiscFlags = D3D11_RESOURCE_MISC_FLAG.D3D11_RESOURCE_MISC_SHARED
         };
 
         ID3D11Texture2D* outTex = null;
@@ -427,9 +428,9 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             Format = format,
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
             Usage = D3D11_USAGE.D3D11_USAGE_STAGING,
-            BindFlags = 0,
-            CPUAccessFlags = (uint)D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE,
-            MiscFlags = 0
+            BindFlags = default,
+            CPUAccessFlags = D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE,
+            MiscFlags = default
         };
 
         ID3D11Texture2D* staging = null;
@@ -449,16 +450,16 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
             Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT,
             BindFlags = format == DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM
-                ? (uint)D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE
-                : (uint)D3D11_BIND_FLAG.D3D11_BIND_DECODER,
-            CPUAccessFlags = 0,
-            MiscFlags = 0
+                ? D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE
+                : D3D11_BIND_FLAG.D3D11_BIND_DECODER,
+            CPUAccessFlags = default,
+            MiscFlags = default
         };
 
         ID3D11Texture2D* gpuTex = null;
         if (_d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex).Failed || gpuTex == null)
         {
-            gpuDesc.BindFlags = 0;
+            gpuDesc.BindFlags = default;
             if (_d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex).Failed || gpuTex == null)
             {
                 ReleaseInputTextures();
