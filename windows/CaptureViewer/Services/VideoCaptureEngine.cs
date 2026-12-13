@@ -136,10 +136,10 @@ public sealed class VideoCaptureEngine : IDisposable
         string deviceId,
         string? requestedFormatId)
     {
-        await _lifecycleLock.WaitAsync();
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            await StopInternalAsync();
+            await StopInternalAsync().ConfigureAwait(false);
 
             var readyTcs = new TaskCompletionSource<(IReadOnlyList<VideoFormatOption>, string?)>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -157,7 +157,7 @@ public sealed class VideoCaptureEngine : IDisposable
             _captureThread = thread;
             thread.Start();
 
-            return await readyTcs.Task;
+            return await readyTcs.Task.ConfigureAwait(false);
         }
         finally
         {
@@ -167,10 +167,10 @@ public sealed class VideoCaptureEngine : IDisposable
 
     public async Task StopAsync()
     {
-        await _lifecycleLock.WaitAsync();
+        await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            await StopInternalAsync();
+            await StopInternalAsync().ConfigureAwait(false);
         }
         finally
         {
@@ -209,7 +209,7 @@ public sealed class VideoCaptureEngine : IDisposable
         TaskCompletionSource<(IReadOnlyList<VideoFormatOption>, string?)> readyTcs,
         CancellationToken token)
     {
-        PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED);
+        bool coInit = PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED).Succeeded;
 
         IMFMediaSource* mediaSource = null;
         IMFSourceReader* reader = null;
@@ -256,6 +256,8 @@ public sealed class VideoCaptureEngine : IDisposable
             var fpsWatch = Stopwatch.StartNew();
             long fpsFrameCount = 0;
             double currentFps = 0;
+            int consecutiveRenderFailures = 0;
+            bool triedRgbFallback = false;
 
             while (!token.IsCancellationRequested)
             {
@@ -281,7 +283,7 @@ public sealed class VideoCaptureEngine : IDisposable
                 if (hr.Failed)
                 {
                     if (sample != null) sample->Release();
-                    StreamError?.Invoke("Capture device stream disconnected.");
+                    StreamError?.Invoke($"Capture device stream disconnected (0x{hr.Value:X8}).");
                     break;
                 }
 
@@ -303,6 +305,7 @@ public sealed class VideoCaptureEngine : IDisposable
                         if (activeWidth > 0 && activeHeight > 0 &&
                             _renderer.RenderSample(sample, activeWidth, activeHeight, activeDxgiFormat))
                         {
+                            consecutiveRenderFailures = 0;
                             fpsFrameCount++;
                             double elapsed = fpsWatch.Elapsed.TotalSeconds;
                             if (elapsed >= 0.5)
@@ -313,6 +316,27 @@ public sealed class VideoCaptureEngine : IDisposable
                             }
 
                             FrameRendered?.Invoke(activeWidth, activeHeight, currentFps, activeFormatName);
+                        }
+                        else
+                        {
+                            consecutiveRenderFailures++;
+
+                            if (!triedRgbFallback &&
+                                activeDxgiFormat != DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM &&
+                                consecutiveRenderFailures >= 2)
+                            {
+                                triedRgbFallback = true;
+                                if (TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_RGB32))
+                                {
+                                    activeDxgiFormat = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+                                    QueryActiveMediaFormat(reader, ref activeWidth, ref activeHeight, ref activeDxgiFormat);
+                                    consecutiveRenderFailures = 0;
+                                }
+                            }
+                            else if (consecutiveRenderFailures == 10)
+                            {
+                                StreamError?.Invoke(_renderer.LastError ?? "Video frame rendering failed.");
+                            }
                         }
                     }
                     finally
@@ -339,7 +363,10 @@ public sealed class VideoCaptureEngine : IDisposable
                 mediaSource->Release();
             }
 
-            PInvoke.CoUninitialize();
+            if (coInit)
+            {
+                PInvoke.CoUninitialize();
+            }
         }
     }
 
@@ -385,6 +412,17 @@ public sealed class VideoCaptureEngine : IDisposable
 
     private unsafe IMFSourceReader* CreateLowLatencyReader(IMFMediaSource* mediaSource)
     {
+        IMFSourceReader* reader = TryCreateReader(mediaSource, includeD3dManager: true);
+        if (reader != null)
+        {
+            return reader;
+        }
+
+        return TryCreateReader(mediaSource, includeD3dManager: false);
+    }
+
+    private unsafe IMFSourceReader* TryCreateReader(IMFMediaSource* mediaSource, bool includeD3dManager)
+    {
         IMFAttributes* attrs = null;
         if (PInvoke.MFCreateAttributes(&attrs, 4).Failed || attrs == null)
         {
@@ -402,7 +440,7 @@ public sealed class VideoCaptureEngine : IDisposable
             Guid avpKey = PInvoke.MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING;
             attrs->SetUINT32(&avpKey, 1);
 
-            if (_renderer.DxgiDeviceManager != null)
+            if (includeD3dManager && _renderer.DxgiDeviceManager != null)
             {
                 Guid d3dMgrKey = PInvoke.MF_SOURCE_READER_D3D_MANAGER;
                 attrs->SetUnknown(&d3dMgrKey, (IUnknown*)_renderer.DxgiDeviceManager);
@@ -538,36 +576,36 @@ public sealed class VideoCaptureEngine : IDisposable
     private static unsafe void ApplyNativeAndOutputType(IMFSourceReader* reader, FormatEntry target, out DXGI_FORMAT outputDxgi)
     {
         // Set device native capture resolution/FPS/subtype first
-        IMFMediaType* nativeType = null;
-        if (PInvoke.MFCreateMediaType(&nativeType).Succeeded && nativeType != null)
+        bool nativeApplied = TrySetMatchingNativeType(reader, target);
+        if (!nativeApplied)
         {
-            try
+            IMFMediaType* nativeType = null;
+            if (PInvoke.MFCreateMediaType(&nativeType).Succeeded && nativeType != null)
             {
-                Guid majorKey = PInvoke.MF_MT_MAJOR_TYPE;
-                Guid videoMajor = PInvoke.MFMediaType_Video;
-                nativeType->SetGUID(&majorKey, &videoMajor);
-
-                Guid subKey = PInvoke.MF_MT_SUBTYPE;
-                Guid subVal = target.Subtype;
-                nativeType->SetGUID(&subKey, &subVal);
-
-                Guid sizeKey = PInvoke.MF_MT_FRAME_SIZE;
-                ulong packedSize = ((ulong)target.Width << 32) | target.Height;
-                nativeType->SetUINT64(&sizeKey, packedSize);
-
-                Guid rateKey = PInvoke.MF_MT_FRAME_RATE;
-                ulong packedRate = ((ulong)target.FpsNum << 32) | target.FpsDen;
-                nativeType->SetUINT64(&rateKey, packedRate);
-
-                // Find matching native media type index and apply cleanly
-                if (!TrySetMatchingNativeType(reader, target))
+                try
                 {
-                    reader->SetCurrentMediaType(FirstVideoStreamIndex, null, nativeType);
+                    Guid majorKey = PInvoke.MF_MT_MAJOR_TYPE;
+                    Guid videoMajor = PInvoke.MFMediaType_Video;
+                    nativeType->SetGUID(&majorKey, &videoMajor);
+
+                    Guid subKey = PInvoke.MF_MT_SUBTYPE;
+                    Guid subVal = target.Subtype;
+                    nativeType->SetGUID(&subKey, &subVal);
+
+                    Guid sizeKey = PInvoke.MF_MT_FRAME_SIZE;
+                    ulong packedSize = ((ulong)target.Width << 32) | target.Height;
+                    nativeType->SetUINT64(&sizeKey, packedSize);
+
+                    Guid rateKey = PInvoke.MF_MT_FRAME_RATE;
+                    ulong packedRate = ((ulong)target.FpsNum << 32) | target.FpsDen;
+                    nativeType->SetUINT64(&rateKey, packedRate);
+
+                    nativeApplied = reader->SetCurrentMediaType(FirstVideoStreamIndex, null, nativeType).Succeeded;
                 }
-            }
-            finally
-            {
-                nativeType->Release();
+                finally
+                {
+                    nativeType->Release();
+                }
             }
         }
 
@@ -591,6 +629,12 @@ public sealed class VideoCaptureEngine : IDisposable
             // Compressed/unpacked formats (MJPG, RGB24, I420): hardware-decode to NV12
             desiredOut = PInvoke.MFVideoFormat_NV12;
             outputDxgi = DXGI_FORMAT.DXGI_FORMAT_NV12;
+        }
+
+        // Preserve exact resolution/FPS when native format is already NV12/YUY2/RGB32
+        if (nativeApplied && desiredOut == target.Subtype)
+        {
+            return;
         }
 
         if (!TrySetOutputSubtype(reader, desiredOut))
@@ -816,7 +860,22 @@ public sealed class VideoCaptureEngine : IDisposable
             _watcher = null;
         }
 
-        StopAsync().GetAwaiter().GetResult();
+        CancellationTokenSource? cts = _captureCts;
+        Thread? thread = _captureThread;
+        _captureCts = null;
+        _captureThread = null;
+
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch { }
+        }
+
+        if (thread is not null && thread.IsAlive)
+        {
+            thread.Join(TimeSpan.FromMilliseconds(250));
+        }
+
+        try { cts?.Dispose(); } catch { }
 
         if (_mfStarted)
         {

@@ -78,6 +78,7 @@ public partial class MainWindow : Window
         _manager.PropertyChanged -= Manager_PropertyChanged;
         _manager.LiveMetrics.PropertyChanged -= LiveMetrics_PropertyChanged;
         _manager.Dispose();
+        Application.Current.Shutdown();
     }
 
     private void Manager_PropertyChanged(object? sender, PropertyChangedEventArgs e)

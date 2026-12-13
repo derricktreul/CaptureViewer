@@ -51,6 +51,8 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
     private IntPtr _boundSurfacePtr;
     private bool _disposed;
 
+    public string? LastError { get; private set; }
+
     public D3D11VideoRenderer()
     {
         Initialize();
@@ -190,8 +192,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             }
 
             IMFMediaBuffer* mediaBuffer = null;
-            if (sample->GetBufferByIndex(0, &mediaBuffer).Failed || mediaBuffer == null)
+            HRESULT hrBuf = sample->GetBufferByIndex(0, &mediaBuffer);
+            if (hrBuf.Failed || mediaBuffer == null)
             {
+                LastError = $"IMFSample.GetBufferByIndex failed (0x{hrBuf.Value:X8}).";
                 return false;
             }
 
@@ -234,8 +238,14 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
 
                 if (sourceFormat == DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM)
                 {
+                    if (_videoContext != null && _videoProcessor != null && _outputView11 != null && _cachedInputView11 != null)
+                    {
+                        return BlitCachedInputViewToSharedOutput();
+                    }
+
                     _d3d11Context->CopyResource((ID3D11Resource*)_sharedOutputTex11, (ID3D11Resource*)_gpuInputTex11);
                     _d3d11Context->Flush();
+                    LastError = null;
                     return true;
                 }
 
@@ -266,11 +276,19 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             {
                 if (_boundSurfacePtr != surfacePtr || !target.IsFrontBufferAvailable)
                 {
-                    target.SetBackBuffer(D3DResourceType.IDirect3DSurface9, surfacePtr);
+                    target.SetBackBuffer(D3DResourceType.IDirect3DSurface9, surfacePtr, enableSoftwareFallback: true);
                     _boundSurfacePtr = surfacePtr;
                 }
 
-                target.AddDirtyRect(new Int32Rect(0, 0, width, height));
+                if (target.PixelWidth > 0 && target.PixelHeight > 0)
+                {
+                    int dirtyW = Math.Min(width, target.PixelWidth);
+                    int dirtyH = Math.Min(height, target.PixelHeight);
+                    if (dirtyW > 0 && dirtyH > 0)
+                    {
+                        target.AddDirtyRect(new Int32Rect(0, 0, dirtyW, dirtyH));
+                    }
+                }
             }
             finally
             {
@@ -308,8 +326,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         };
 
         ID3D11Texture2D* outTex = null;
-        if (_d3d11Device->CreateTexture2D(&texDesc, null, &outTex).Failed || outTex == null)
+        HRESULT hrTex = _d3d11Device->CreateTexture2D(&texDesc, null, &outTex);
+        if (hrTex.Failed || outTex == null)
         {
+            LastError = $"CreateTexture2D output failed (0x{hrTex.Value:X8}).";
             return false;
         }
         _sharedOutputTex11 = outTex;
@@ -317,8 +337,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         // Open shared handle in D3D9Ex for zero-copy WPF D3DImage interop
         Guid dxgiResIid = typeof(IDXGIResource).GUID;
         IDXGIResource* dxgiRes = null;
-        if (((IUnknown*)_sharedOutputTex11)->QueryInterface(&dxgiResIid, (void**)&dxgiRes).Failed || dxgiRes == null)
+        HRESULT hrQi = ((IUnknown*)_sharedOutputTex11)->QueryInterface(&dxgiResIid, (void**)&dxgiRes);
+        if (hrQi.Failed || dxgiRes == null)
         {
+            LastError = $"QueryInterface(IDXGIResource) failed (0x{hrQi.Value:X8}).";
             ReleaseOutputTarget();
             return false;
         }
@@ -326,8 +348,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         HANDLE sharedHandle = HANDLE.Null;
         try
         {
-            if (dxgiRes->GetSharedHandle(&sharedHandle).Failed || sharedHandle == HANDLE.Null)
+            HRESULT hrHandle = dxgiRes->GetSharedHandle(&sharedHandle);
+            if (hrHandle.Failed || sharedHandle == HANDLE.Null)
             {
+                LastError = $"IDXGIResource.GetSharedHandle failed (0x{hrHandle.Value:X8}).";
                 ReleaseOutputTarget();
                 return false;
             }
@@ -338,7 +362,7 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         }
 
         IDirect3DTexture9* tex9 = null;
-        if (_d3d9Device->CreateTexture(
+        HRESULT hrTex9 = _d3d9Device->CreateTexture(
                 width,
                 height,
                 1,
@@ -346,16 +370,20 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
                 D3DFORMAT.D3DFMT_A8R8G8B8,
                 D3DPOOL.D3DPOOL_DEFAULT,
                 &tex9,
-                &sharedHandle).Failed || tex9 == null)
+                &sharedHandle);
+        if (hrTex9.Failed || tex9 == null)
         {
+            LastError = $"IDirect3DDevice9Ex.CreateTexture failed (0x{hrTex9.Value:X8}).";
             ReleaseOutputTarget();
             return false;
         }
         _sharedTex9 = tex9;
 
         IDirect3DSurface9* surf9 = null;
-        if (_sharedTex9->GetSurfaceLevel(0, &surf9).Failed || surf9 == null)
+        HRESULT hrSurf9 = _sharedTex9->GetSurfaceLevel(0, &surf9);
+        if (hrSurf9.Failed || surf9 == null)
         {
+            LastError = $"IDirect3DTexture9.GetSurfaceLevel failed (0x{hrSurf9.Value:X8}).";
             ReleaseOutputTarget();
             return false;
         }
@@ -376,14 +404,25 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             };
 
             ID3D11VideoProcessorEnumerator* enumerator = null;
-            if (_videoDevice->CreateVideoProcessorEnumerator(&contentDesc, &enumerator).Succeeded && enumerator != null)
+            HRESULT hrEnum = _videoDevice->CreateVideoProcessorEnumerator(&contentDesc, &enumerator);
+            if (hrEnum.Succeeded && enumerator != null)
             {
                 _videoEnumerator = enumerator;
 
                 ID3D11VideoProcessor* processor = null;
-                if (_videoDevice->CreateVideoProcessor(_videoEnumerator, 0, &processor).Succeeded && processor != null)
+                HRESULT hrProc = _videoDevice->CreateVideoProcessor(_videoEnumerator, 0, &processor);
+                if (hrProc.Succeeded && processor != null)
                 {
                     _videoProcessor = processor;
+
+                    // Force opaque alpha (0xFF) so WPF D3DImage never treats video frames as transparent
+                    if (_videoContext != null)
+                    {
+                        _videoContext->VideoProcessorSetOutputAlphaFillMode(
+                            _videoProcessor,
+                            D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE.D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE_OPAQUE,
+                            0);
+                    }
 
                     var outViewDesc = new D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC
                     {
@@ -391,11 +430,24 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
                     };
 
                     ID3D11VideoProcessorOutputView* outView = null;
-                    if (_videoDevice->CreateVideoProcessorOutputView((ID3D11Resource*)_sharedOutputTex11, _videoEnumerator, &outViewDesc, &outView).Succeeded && outView != null)
+                    HRESULT hrOutView = _videoDevice->CreateVideoProcessorOutputView((ID3D11Resource*)_sharedOutputTex11, _videoEnumerator, &outViewDesc, &outView);
+                    if (hrOutView.Succeeded && outView != null)
                     {
                         _outputView11 = outView;
                     }
+                    else
+                    {
+                        LastError = $"CreateVideoProcessorOutputView failed (0x{hrOutView.Value:X8}).";
+                    }
                 }
+                else
+                {
+                    LastError = $"CreateVideoProcessor failed (0x{hrProc.Value:X8}).";
+                }
+            }
+            else
+            {
+                LastError = $"CreateVideoProcessorEnumerator failed (0x{hrEnum.Value:X8}).";
             }
         }
 
@@ -429,14 +481,21 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1, Quality = 0 },
             Usage = D3D11_USAGE.D3D11_USAGE_STAGING,
             BindFlags = default,
-            CPUAccessFlags = D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE,
+            CPUAccessFlags = D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE | D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_READ,
             MiscFlags = default
         };
 
         ID3D11Texture2D* staging = null;
-        if (_d3d11Device->CreateTexture2D(&stagingDesc, null, &staging).Failed || staging == null)
+        HRESULT hrStaging = _d3d11Device->CreateTexture2D(&stagingDesc, null, &staging);
+        if (hrStaging.Failed || staging == null)
         {
-            return false;
+            stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_FLAG.D3D11_CPU_ACCESS_WRITE;
+            hrStaging = _d3d11Device->CreateTexture2D(&stagingDesc, null, &staging);
+            if (hrStaging.Failed || staging == null)
+            {
+                LastError = $"CreateTexture2D staging ({format}) failed (0x{hrStaging.Value:X8}).";
+                return false;
+            }
         }
         _stagingInputTex11 = staging;
 
@@ -451,26 +510,32 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             Usage = D3D11_USAGE.D3D11_USAGE_DEFAULT,
             BindFlags = format == DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM
                 ? D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE
-                : D3D11_BIND_FLAG.D3D11_BIND_DECODER,
+                : default,
             CPUAccessFlags = default,
             MiscFlags = default
         };
 
         ID3D11Texture2D* gpuTex = null;
-        if (_d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex).Failed || gpuTex == null)
+        HRESULT hrGpu = _d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex);
+        if (hrGpu.Failed || gpuTex == null)
         {
-            gpuDesc.BindFlags = default;
-            if (_d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex).Failed || gpuTex == null)
+            gpuDesc.BindFlags = D3D11_BIND_FLAG.D3D11_BIND_DECODER;
+            hrGpu = _d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex);
+            if (hrGpu.Failed || gpuTex == null)
             {
-                ReleaseInputTextures();
-                return false;
+                gpuDesc.BindFlags = D3D11_BIND_FLAG.D3D11_BIND_SHADER_RESOURCE;
+                hrGpu = _d3d11Device->CreateTexture2D(&gpuDesc, null, &gpuTex);
+                if (hrGpu.Failed || gpuTex == null)
+                {
+                    LastError = $"CreateTexture2D GPU input ({format}) failed (0x{hrGpu.Value:X8}).";
+                    ReleaseInputTextures();
+                    return false;
+                }
             }
         }
         _gpuInputTex11 = gpuTex;
 
-        if (format != DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM &&
-            _videoDevice != null &&
-            _videoEnumerator != null)
+        if (_videoDevice != null && _videoEnumerator != null)
         {
             var inViewDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC
             {
@@ -479,13 +544,23 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
             };
 
             ID3D11VideoProcessorInputView* inView = null;
-            if (_videoDevice->CreateVideoProcessorInputView((ID3D11Resource*)_gpuInputTex11, _videoEnumerator, &inViewDesc, &inView).Failed || inView == null)
+            HRESULT hrInView = _videoDevice->CreateVideoProcessorInputView((ID3D11Resource*)_gpuInputTex11, _videoEnumerator, &inViewDesc, &inView);
+            if (hrInView.Succeeded && inView != null)
             {
+                _cachedInputView11 = inView;
+            }
+            else if (format != DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM)
+            {
+                LastError = $"CreateVideoProcessorInputView ({format}) failed (0x{hrInView.Value:X8}).";
                 ReleaseInputTextures();
                 return false;
             }
-
-            _cachedInputView11 = inView;
+        }
+        else if (format != DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM)
+        {
+            LastError = LastError ?? "D3D11 VideoProcessor is unavailable on this GPU.";
+            ReleaseInputTextures();
+            return false;
         }
 
         _inputWidth = width;
@@ -524,8 +599,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         uint curLen = 0;
         if (!locked2D)
         {
-            if (mediaBuffer->Lock(&srcPtr, &maxLen, &curLen).Failed || srcPtr == null)
+            HRESULT hrLock = mediaBuffer->Lock(&srcPtr, &maxLen, &curLen);
+            if (hrLock.Failed || srcPtr == null)
             {
+                LastError = $"IMFMediaBuffer.Lock failed (0x{hrLock.Value:X8}).";
                 return false;
             }
 
@@ -540,8 +617,10 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         try
         {
             D3D11_MAPPED_SUBRESOURCE mapped = default;
-            if (_d3d11Context->Map((ID3D11Resource*)_stagingInputTex11, 0, D3D11_MAP.D3D11_MAP_WRITE, 0, &mapped).Failed)
+            HRESULT hrMap = _d3d11Context->Map((ID3D11Resource*)_stagingInputTex11, 0, D3D11_MAP.D3D11_MAP_WRITE, 0, &mapped);
+            if (hrMap.Failed)
             {
+                LastError = $"ID3D11DeviceContext.Map failed (0x{hrMap.Value:X8}).";
                 return false;
             }
 
@@ -553,16 +632,17 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
                 if (format == DXGI_FORMAT.DXGI_FORMAT_NV12)
                 {
                     CopyPlane(srcPtr, srcPitch, dstBase, dstPitch, (int)width, (int)height);
-                    byte* srcUv = srcPtr + (srcPitch * (int)height);
-                    byte* dstUv = dstBase + (dstPitch * (int)height);
+                    byte* srcUv = srcPtr + ((long)srcPitch * height);
+                    byte* dstUv = dstBase + ((long)dstPitch * height);
                     CopyPlane(srcUv, srcPitch, dstUv, dstPitch, (int)width, (int)(height / 2));
+                }
+                else if (format == DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM)
+                {
+                    CopyBgraOpaqueAlpha(srcPtr, srcPitch, dstBase, dstPitch, (int)width, (int)height);
                 }
                 else
                 {
-                    int rowBytes = format == DXGI_FORMAT.DXGI_FORMAT_YUY2
-                        ? (int)(width * 2)
-                        : (int)(width * 4);
-                    CopyPlane(srcPtr, srcPitch, dstBase, dstPitch, rowBytes, (int)height);
+                    CopyPlane(srcPtr, srcPitch, dstBase, dstPitch, (int)(width * 2), (int)height);
                 }
             }
             finally
@@ -603,10 +683,12 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         HRESULT hr = _videoContext->VideoProcessorBlt(_videoProcessor, _outputView11, 0, 1, &stream);
         if (hr.Failed)
         {
+            LastError = $"VideoProcessorBlt failed (0x{hr.Value:X8}).";
             return false;
         }
 
         _d3d11Context->Flush();
+        LastError = null;
         return true;
     }
 
@@ -615,6 +697,48 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         D3D11_TEXTURE2D_DESC desc;
         srcTex->GetDesc(&desc);
 
+        if (_videoDevice != null && _videoContext != null && _videoEnumerator != null && _videoProcessor != null && _outputView11 != null)
+        {
+            var inViewDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC
+            {
+                FourCC = 0,
+                ViewDimension = D3D11_VPIV_DIMENSION.D3D11_VPIV_DIMENSION_TEXTURE2D
+            };
+            inViewDesc.Anonymous.Texture2D.ArraySlice = subresourceIndex;
+
+            ID3D11VideoProcessorInputView* inView = null;
+            HRESULT hrView = _videoDevice->CreateVideoProcessorInputView((ID3D11Resource*)srcTex, _videoEnumerator, &inViewDesc, &inView);
+            if (hrView.Succeeded && inView != null)
+            {
+                try
+                {
+                    var stream = new D3D11_VIDEO_PROCESSOR_STREAM
+                    {
+                        Enable = true,
+                        pInputSurface = inView
+                    };
+
+                    HRESULT hr = _videoContext->VideoProcessorBlt(_videoProcessor, _outputView11, 0, 1, &stream);
+                    if (hr.Succeeded)
+                    {
+                        _d3d11Context->Flush();
+                        LastError = null;
+                        return true;
+                    }
+
+                    LastError = $"VideoProcessorBlt (DXGI texture) failed (0x{hr.Value:X8}).";
+                }
+                finally
+                {
+                    inView->Release();
+                }
+            }
+            else
+            {
+                LastError = $"CreateVideoProcessorInputView (DXGI texture) failed (0x{hrView.Value:X8}).";
+            }
+        }
+
         if (desc.Format == DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM &&
             desc.Width == width &&
             desc.Height == height &&
@@ -622,48 +746,11 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
         {
             _d3d11Context->CopyResource((ID3D11Resource*)_sharedOutputTex11, (ID3D11Resource*)srcTex);
             _d3d11Context->Flush();
+            LastError = null;
             return true;
         }
 
-        if (_videoDevice == null || _videoContext == null || _videoEnumerator == null || _videoProcessor == null || _outputView11 == null)
-        {
-            return false;
-        }
-
-        var inViewDesc = new D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC
-        {
-            FourCC = 0,
-            ViewDimension = D3D11_VPIV_DIMENSION.D3D11_VPIV_DIMENSION_TEXTURE2D
-        };
-        inViewDesc.Anonymous.Texture2D.ArraySlice = subresourceIndex;
-
-        ID3D11VideoProcessorInputView* inView = null;
-        if (_videoDevice->CreateVideoProcessorInputView((ID3D11Resource*)srcTex, _videoEnumerator, &inViewDesc, &inView).Failed || inView == null)
-        {
-            return false;
-        }
-
-        try
-        {
-            var stream = new D3D11_VIDEO_PROCESSOR_STREAM
-            {
-                Enable = true,
-                pInputSurface = inView
-            };
-
-            HRESULT hr = _videoContext->VideoProcessorBlt(_videoProcessor, _outputView11, 0, 1, &stream);
-            if (hr.Failed)
-            {
-                return false;
-            }
-
-            _d3d11Context->Flush();
-            return true;
-        }
-        finally
-        {
-            inView->Release();
-        }
+        return false;
     }
 
     private static void CopyPlane(byte* src, int srcPitch, byte* dst, int dstPitch, int rowBytes, int rows)
@@ -676,7 +763,20 @@ public sealed unsafe class D3D11VideoRenderer : IDisposable
 
         for (int y = 0; y < rows; y++)
         {
-            Buffer.MemoryCopy(src + (y * srcPitch), dst + (y * dstPitch), dstPitch, rowBytes);
+            Buffer.MemoryCopy(src + ((long)y * srcPitch), dst + ((long)y * dstPitch), dstPitch, rowBytes);
+        }
+    }
+
+    private static void CopyBgraOpaqueAlpha(byte* src, int srcPitch, byte* dst, int dstPitch, int width, int height)
+    {
+        for (int y = 0; y < height; y++)
+        {
+            uint* s = (uint*)(src + ((long)y * srcPitch));
+            uint* d = (uint*)(dst + ((long)y * dstPitch));
+            for (int x = 0; x < width; x++)
+            {
+                d[x] = s[x] | 0xFF000000u;
+            }
         }
     }
 
