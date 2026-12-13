@@ -302,6 +302,11 @@ public sealed class VideoCaptureEngine : IDisposable
                 {
                     try
                     {
+                        if (!_renderer.HasWindow)
+                        {
+                            continue;
+                        }
+
                         if (activeWidth > 0 && activeHeight > 0 &&
                             _renderer.RenderSample(sample, activeWidth, activeHeight, activeDxgiFormat))
                         {

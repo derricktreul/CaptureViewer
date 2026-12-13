@@ -1,11 +1,11 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
+using System.Windows.Media;
 using System.Windows.Threading;
-using CaptureViewer.Models;
 using CaptureViewer.Services;
 
 namespace CaptureViewer;
@@ -37,6 +37,15 @@ public partial class MainWindow : Window
         _manager.PropertyChanged += Manager_PropertyChanged;
         _manager.LiveMetrics.PropertyChanged += LiveMetrics_PropertyChanged;
 
+        ControlPillPopup.CustomPopupPlacementCallback = PlaceControlPillPopup;
+        SettingsPopup.CustomPopupPlacementCallback = PlaceSettingsPopup;
+
+        VideoHost.SurfaceReady += VideoHost_SurfaceReady;
+        VideoHost.SurfaceResized += VideoHost_SurfaceResized;
+        VideoHost.VideoMouseMove += VideoHost_VideoMouseMove;
+        VideoHost.VideoClick += VideoHost_VideoClick;
+        VideoHost.VideoDoubleClick += VideoHost_VideoDoubleClick;
+
         _idleTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromSeconds(2.5)
@@ -46,6 +55,11 @@ public partial class MainWindow : Window
         SourceInitialized += MainWindow_SourceInitialized;
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+        LocationChanged += (_, _) => RepositionOpenPopups();
+        SizeChanged += (_, _) => RepositionOpenPopups();
+        StateChanged += MainWindow_StateChanged;
+        Activated += MainWindow_Activated;
+        Deactivated += MainWindow_Deactivated;
 
         UpdateDynamicUiState();
     }
@@ -67,6 +81,7 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        ShowControls();
         await _manager.InitializeAsync();
         UpdateDynamicUiState();
         ResetIdleTimer();
@@ -75,10 +90,120 @@ public partial class MainWindow : Window
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
         _idleTimer.Stop();
+        ControlPillPopup.IsOpen = false;
+        SettingsPopup.IsOpen = false;
+
+        VideoHost.SurfaceReady -= VideoHost_SurfaceReady;
+        VideoHost.SurfaceResized -= VideoHost_SurfaceResized;
+        VideoHost.VideoMouseMove -= VideoHost_VideoMouseMove;
+        VideoHost.VideoClick -= VideoHost_VideoClick;
+        VideoHost.VideoDoubleClick -= VideoHost_VideoDoubleClick;
+
         _manager.PropertyChanged -= Manager_PropertyChanged;
         _manager.LiveMetrics.PropertyChanged -= LiveMetrics_PropertyChanged;
         _manager.Dispose();
         Application.Current.Shutdown();
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            _idleTimer.Stop();
+            ControlPillPopup.IsOpen = false;
+            SettingsToggleButton.IsChecked = false;
+            return;
+        }
+
+        if (IsActive && _controlsVisible)
+        {
+            ControlPillPopup.IsOpen = true;
+            RepositionOpenPopups();
+        }
+    }
+
+    private void MainWindow_Activated(object? sender, EventArgs e)
+    {
+        if (WindowState != WindowState.Minimized)
+        {
+            ShowControls();
+            ResetIdleTimer();
+        }
+    }
+
+    private void MainWindow_Deactivated(object? sender, EventArgs e)
+    {
+        _idleTimer.Stop();
+        SettingsToggleButton.IsChecked = false;
+        ControlPillPopup.IsOpen = false;
+    }
+
+    private CustomPopupPlacement[] PlaceControlPillPopup(Size popupSize, Size targetSize, Point offset)
+    {
+        double scaleY = VisualTreeHelper.GetDpi(this).DpiScaleY;
+        double bottomOffset = 12.0 * scaleY; // Border has 12 DIP bottom margin inside popup
+        double x = (targetSize.Width - popupSize.Width) / 2.0;
+        double y = Math.Max(0, targetSize.Height - popupSize.Height - bottomOffset);
+        return new[] { new CustomPopupPlacement(new Point(x, y), PopupPrimaryAxis.Horizontal) };
+    }
+
+    private CustomPopupPlacement[] PlaceSettingsPopup(Size popupSize, Size targetSize, Point offset)
+    {
+        double scaleY = VisualTreeHelper.GetDpi(this).DpiScaleY;
+        double bottomOffset = 70.0 * scaleY;
+        double x = (targetSize.Width - popupSize.Width) / 2.0;
+        double y = Math.Max(0, targetSize.Height - popupSize.Height - bottomOffset);
+        return new[] { new CustomPopupPlacement(new Point(x, y), PopupPrimaryAxis.Vertical) };
+    }
+
+    private void RepositionOpenPopups()
+    {
+        if (ControlPillPopup.IsOpen)
+        {
+            ControlPillPopup.HorizontalOffset = 0.01;
+            ControlPillPopup.HorizontalOffset = 0;
+        }
+
+        if (SettingsPopup.IsOpen)
+        {
+            SettingsPopup.HorizontalOffset = 0.01;
+            SettingsPopup.HorizontalOffset = 0;
+        }
+    }
+
+    private void VideoHost_SurfaceReady(IntPtr hwnd, uint width, uint height)
+    {
+        _manager.AttachVideoWindow(hwnd, width, height);
+    }
+
+    private void VideoHost_SurfaceResized(uint width, uint height)
+    {
+        _manager.ResizeVideoWindow(width, height);
+        RepositionOpenPopups();
+    }
+
+    private void VideoHost_VideoMouseMove()
+    {
+        ShowControls();
+        ResetIdleTimer();
+    }
+
+    private void VideoHost_VideoClick()
+    {
+        if (SettingsToggleButton.IsChecked == true)
+        {
+            SettingsToggleButton.IsChecked = false;
+        }
+
+        ShowControls();
+        ResetIdleTimer();
+    }
+
+    private void VideoHost_VideoDoubleClick()
+    {
+        ToggleFullscreen();
+        ShowControls();
+        ResetIdleTimer();
     }
 
     private void Manager_PropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -106,10 +231,12 @@ public partial class MainWindow : Window
         LiveMetricsText.Visibility = _manager.LiveMetrics.HasMetrics
             ? Visibility.Visible
             : Visibility.Collapsed;
+        RepositionOpenPopups();
     }
 
     private void UpdateDynamicUiState()
     {
+        VideoHost.Visibility = _manager.IsCapturing ? Visibility.Visible : Visibility.Collapsed;
         EmptyStatePanel.Visibility = _manager.ShowEmptyState
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -184,8 +311,8 @@ public partial class MainWindow : Window
     private void SettingsToggleButton_Changed(object sender, RoutedEventArgs e)
     {
         bool open = SettingsToggleButton.IsChecked == true;
-        SettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        OverlayDismissBackdrop.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPopup.IsOpen = open;
+        OverlayDismissBackdrop.Visibility = open && !_manager.IsCapturing ? Visibility.Visible : Visibility.Collapsed;
 
         if (!open)
         {
@@ -196,6 +323,7 @@ public partial class MainWindow : Window
         else
         {
             ShowControls();
+            RepositionOpenPopups();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdateMeterWidths);
         }
     }
@@ -205,6 +333,7 @@ public partial class MainWindow : Window
         AudioHelpPanel.Visibility = AudioHelpButton.IsChecked == true
             ? Visibility.Visible
             : Visibility.Collapsed;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RepositionOpenPopups);
     }
 
     private void OverlayDismissBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -212,17 +341,7 @@ public partial class MainWindow : Window
         SettingsToggleButton.IsChecked = false;
     }
 
-    private void VideoSurface_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ClickCount == 2)
-        {
-            ToggleFullscreen();
-        }
-
-        ResetIdleTimer();
-    }
-
-    private async void Window_KeyDown(object sender, KeyEventArgs e)
+    private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
 
@@ -356,14 +475,17 @@ public partial class MainWindow : Window
     private void ShowControls()
     {
         Cursor = Cursors.Arrow;
-        if (_controlsVisible)
-        {
-            return;
-        }
+        VideoHost.HideCursor = false;
 
-        _controlsVisible = true;
-        ControlPill.IsHitTestVisible = true;
-        AnimateOpacity(ControlPill, 1.0, 150);
+        if (!_controlsVisible || (!ControlPillPopup.IsOpen && WindowState != WindowState.Minimized && IsActive))
+        {
+            _controlsVisible = true;
+            if (WindowState != WindowState.Minimized && IsActive)
+            {
+                ControlPillPopup.IsOpen = true;
+                RepositionOpenPopups();
+            }
+        }
     }
 
     private void HideControlsIfAllowed()
@@ -382,22 +504,11 @@ public partial class MainWindow : Window
         }
 
         _controlsVisible = false;
-        ControlPill.IsHitTestVisible = false;
-        AnimateOpacity(ControlPill, 0.0, 220);
+        ControlPillPopup.IsOpen = false;
         if (IsMouseOver)
         {
             Cursor = Cursors.None;
+            VideoHost.HideCursor = true;
         }
-    }
-
-    private static void AnimateOpacity(UIElement element, double target, int durationMs)
-    {
-        var anim = new DoubleAnimation
-        {
-            To = target,
-            Duration = TimeSpan.FromMilliseconds(durationMs),
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-        };
-        element.BeginAnimation(OpacityProperty, anim);
     }
 }
