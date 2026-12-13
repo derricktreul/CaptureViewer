@@ -2,9 +2,13 @@
 macos/.build/
 macos/build/
 macos/dist/
+windows/**/bin/
+windows/**/obj/
+windows/dist/
 *.dmg
 *.zip
 DerivedData/
+.vs/
 
 # SwiftPM / Xcode
 .swiftpm/

@@ -74,6 +74,16 @@ cd macos
 open build/CaptureViewer.app
 ```
 
+### Windows
+
+Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) on Windows 10/11:
+
+```powershell
+cd windows
+.\build-windows.ps1
+.\dist\CaptureViewer.exe
+```
+
 ## License
 
 [MIT](LICENSE)

@@ -1,0 +1,41 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/build-windows.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'windows/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore windows/CaptureViewer.sln
+
+      - name: Build
+        run: dotnet build windows/CaptureViewer.sln --configuration Release --no-restore
+
+      - name: Publish single-file executable
+        run: pwsh -File windows/build-windows.ps1 -Configuration Release -Runtime win-x64
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaptureViewer-windows-x64
+          path: windows/dist/CaptureViewer.exe
