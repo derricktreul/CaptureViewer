@@ -1,14 +1,13 @@
 using System.Collections.ObjectModel;
-using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CaptureViewer.Models;
 
 namespace CaptureViewer.Services;
 
 /// <summary>
-/// Central coordinator binding Windows video capture, WASAPI audio passthrough,
+/// Central coordinator binding Media Foundation + D3D11 video capture, WASAPI audio passthrough,
 /// device hot-plugging, and persisted user settings to the WPF UI.
 /// </summary>
 public sealed class CaptureManager : ObservableObject, IDisposable
@@ -17,19 +16,17 @@ public sealed class CaptureManager : ObservableObject, IDisposable
     private readonly SettingsStore _settingsStore = new();
     private readonly CaptureSettingsData _settings;
     private readonly DisplaySleepGuard _sleepGuard = new();
-    private readonly VideoCaptureEngine _videoEngine = new();
+    private readonly D3D11VideoRenderer _renderer = new();
+    private readonly VideoCaptureEngine _videoEngine;
     private readonly AudioPassthroughEngine _audioEngine = new();
 
     private readonly DispatcherTimer _meterTimer;
     private readonly DispatcherTimer _deviceDebounceTimer;
-    private readonly object _frameLock = new();
 
-    private byte[] _latestFrameBytes = Array.Empty<byte>();
-    private int _latestFrameWidth;
-    private int _latestFrameHeight;
-    private double _latestFps;
-    private string _latestFormat = string.Empty;
-    private bool _hasPendingFrame;
+    private uint _pendingWidth;
+    private uint _pendingHeight;
+    private double _pendingFps;
+    private string _pendingFormat = string.Empty;
     private int _renderScheduled;
     private bool _isInitializing = true;
 
@@ -45,9 +42,9 @@ public sealed class CaptureManager : ObservableObject, IDisposable
     private bool _fillScreen;
     private bool _isCapturing;
     private string _statusMessage = "Scanning capture devices...";
+    private string _audioStatusMessage = string.Empty;
     private double _leftLevel;
     private double _rightLevel;
-    private WriteableBitmap? _videoBitmap;
 
     public ObservableCollection<VideoDeviceOption> VideoDevices { get; } = new();
     public ObservableCollection<VideoFormatOption> VideoFormats { get; } = new();
@@ -57,10 +54,16 @@ public sealed class CaptureManager : ObservableObject, IDisposable
 
     public CaptureLiveMetrics LiveMetrics { get; } = new();
 
+    /// <summary>
+    /// Hardware-backed D3D9Ex/D3D11 shared image source presented directly by WPF.
+    /// </summary>
+    public D3DImage VideoSurface { get; } = new();
+
     public CaptureManager(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
         _settings = _settingsStore.Load();
+        _videoEngine = new VideoCaptureEngine(_renderer);
 
         _volume = _settings.Volume;
         _isMuted = _settings.IsMuted;
@@ -87,16 +90,12 @@ public sealed class CaptureManager : ObservableObject, IDisposable
             await RefreshDevicesAsync();
         };
 
-        _videoEngine.FrameReady += OnVideoFrameReady;
+        _videoEngine.FrameRendered += OnVideoFrameRendered;
         _videoEngine.DevicesChanged += ScheduleDeviceRefresh;
+        _videoEngine.StreamError += OnVideoStreamError;
         _audioEngine.DevicesChanged += ScheduleDeviceRefresh;
         _audioEngine.DefaultOutputChanged += OnDefaultOutputChanged;
-    }
-
-    public WriteableBitmap? VideoBitmap
-    {
-        get => _videoBitmap;
-        private set => SetProperty(ref _videoBitmap, value);
+        _audioEngine.AudioError += OnAudioError;
     }
 
     public VideoDeviceOption? SelectedVideoDevice
@@ -258,6 +257,20 @@ public sealed class CaptureManager : ObservableObject, IDisposable
         private set => SetProperty(ref _statusMessage, value);
     }
 
+    public string AudioStatusMessage
+    {
+        get => _audioStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _audioStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasAudioError));
+            }
+        }
+    }
+
+    public bool HasAudioError => !string.IsNullOrWhiteSpace(AudioStatusMessage);
+
     public double LeftLevel
     {
         get => _leftLevel;
@@ -347,7 +360,7 @@ public sealed class CaptureManager : ObservableObject, IDisposable
         {
             await _videoEngine.StopAsync();
             IsCapturing = false;
-            VideoBitmap = null;
+            ClearVideoSurface();
             LiveMetrics.Reset();
             StatusMessage = "No capture device detected.\nConnect a capture card and click Refresh.";
             return;
@@ -376,6 +389,7 @@ public sealed class CaptureManager : ObservableObject, IDisposable
         if (error is not null)
         {
             IsCapturing = false;
+            ClearVideoSurface();
             LiveMetrics.Reset();
             StatusMessage = error;
         }
@@ -410,6 +424,8 @@ public sealed class CaptureManager : ObservableObject, IDisposable
 
     private void RestartAudioPassthrough()
     {
+        AudioStatusMessage = string.Empty;
+
         if (_selectedAudioInput is null || _selectedAudioInput.IsNone)
         {
             _audioEngine.Stop();
@@ -432,9 +448,10 @@ public sealed class CaptureManager : ObservableObject, IDisposable
                 _isMuted,
                 _audioDelayMs);
         }
-        catch
+        catch (Exception ex)
         {
             _audioEngine.Stop();
+            AudioStatusMessage = $"Audio unavailable: {ex.Message}";
         }
     }
 
@@ -449,6 +466,25 @@ public sealed class CaptureManager : ObservableObject, IDisposable
         });
     }
 
+    private void OnAudioError(string message)
+    {
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            AudioStatusMessage = message;
+        });
+    }
+
+    private void OnVideoStreamError(string message)
+    {
+        _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            IsCapturing = false;
+            ClearVideoSurface();
+            LiveMetrics.Reset();
+            StatusMessage = message;
+        });
+    }
+
     private void ScheduleDeviceRefresh()
     {
         _dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
@@ -458,77 +494,42 @@ public sealed class CaptureManager : ObservableObject, IDisposable
         });
     }
 
-    private void OnVideoFrameReady(byte[] bgraBytes, int width, int height, double fps, string formatName)
+    private void OnVideoFrameRendered(uint width, uint height, double fps, string formatName)
     {
-        int byteCount = width * height * 4;
-        lock (_frameLock)
-        {
-            if (_latestFrameBytes.Length < byteCount)
-            {
-                _latestFrameBytes = new byte[byteCount];
-            }
-
-            Buffer.BlockCopy(bgraBytes, 0, _latestFrameBytes, 0, byteCount);
-            _latestFrameWidth = width;
-            _latestFrameHeight = height;
-            _latestFps = fps;
-            _latestFormat = formatName;
-            _hasPendingFrame = true;
-        }
+        Volatile.Write(ref _pendingWidth, width);
+        Volatile.Write(ref _pendingHeight, height);
+        Volatile.Write(ref _pendingFps, fps);
+        _pendingFormat = formatName;
 
         if (Interlocked.Exchange(ref _renderScheduled, 1) == 0)
         {
-            _dispatcher.BeginInvoke(DispatcherPriority.Render, RenderLatestFrame);
+            _dispatcher.BeginInvoke(DispatcherPriority.Render, PresentLatestD3DFrame);
         }
     }
 
-    private void RenderLatestFrame()
+    private void PresentLatestD3DFrame()
     {
         Interlocked.Exchange(ref _renderScheduled, 0);
 
-        int width;
-        int height;
-        double fps;
-        string formatName;
-        int byteCount;
+        _renderer.TryUpdateD3DImage(VideoSurface);
 
-        lock (_frameLock)
+        LiveMetrics.Width = Volatile.Read(ref _pendingWidth);
+        LiveMetrics.Height = Volatile.Read(ref _pendingHeight);
+        LiveMetrics.Fps = Volatile.Read(ref _pendingFps);
+        LiveMetrics.Format = _pendingFormat;
+    }
+
+    private void ClearVideoSurface()
+    {
+        VideoSurface.Lock();
+        try
         {
-            if (!_hasPendingFrame)
-            {
-                return;
-            }
-
-            _hasPendingFrame = false;
-            width = _latestFrameWidth;
-            height = _latestFrameHeight;
-            fps = _latestFps;
-            formatName = _latestFormat;
-            byteCount = width * height * 4;
-
-            if (width <= 0 || height <= 0 || _latestFrameBytes.Length < byteCount)
-            {
-                return;
-            }
-
-            if (_videoBitmap is null ||
-                _videoBitmap.PixelWidth != width ||
-                _videoBitmap.PixelHeight != height)
-            {
-                VideoBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
-            }
-
-            _videoBitmap!.WritePixels(
-                new Int32Rect(0, 0, width, height),
-                _latestFrameBytes,
-                width * 4,
-                0);
+            VideoSurface.SetBackBuffer(D3DResourceType.IDirect3DSurface9, IntPtr.Zero);
         }
-
-        LiveMetrics.Width = (uint)width;
-        LiveMetrics.Height = (uint)height;
-        LiveMetrics.Fps = fps;
-        LiveMetrics.Format = formatName;
+        finally
+        {
+            VideoSurface.Unlock();
+        }
     }
 
     private void UpdateAudioLevels()
@@ -558,12 +559,15 @@ public sealed class CaptureManager : ObservableObject, IDisposable
     {
         _meterTimer.Stop();
         _deviceDebounceTimer.Stop();
-        _videoEngine.FrameReady -= OnVideoFrameReady;
+        _videoEngine.FrameRendered -= OnVideoFrameRendered;
         _videoEngine.DevicesChanged -= ScheduleDeviceRefresh;
+        _videoEngine.StreamError -= OnVideoStreamError;
         _audioEngine.DevicesChanged -= ScheduleDeviceRefresh;
         _audioEngine.DefaultOutputChanged -= OnDefaultOutputChanged;
+        _audioEngine.AudioError -= OnAudioError;
         _audioEngine.Dispose();
         _videoEngine.Dispose();
+        _renderer.Dispose();
         _sleepGuard.Dispose();
     }
 }

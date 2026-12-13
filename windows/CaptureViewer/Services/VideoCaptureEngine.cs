@@ -1,47 +1,123 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices.WindowsRuntime;
+using System.Runtime.InteropServices;
 using CaptureViewer.Models;
 using Windows.Devices.Enumeration;
-using Windows.Graphics.Imaging;
-using Windows.Media.Capture;
-using Windows.Media.Capture.Frames;
-using Windows.Media.MediaProperties;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dxgi.Common;
+using Windows.Win32.Media.MediaFoundation;
+using Windows.Win32.System.Com;
 
 namespace CaptureViewer.Services;
 
 /// <summary>
-/// Low-latency Windows MediaCapture + MediaFrameReader video capture engine with USB hot-plugging
-/// and hardware format control.
+/// Native Windows Media Foundation (IMFSourceReader + MF_LOW_LATENCY) video capture engine
+/// feeding directly into <see cref="D3D11VideoRenderer"/> on a dedicated high-priority thread.
 /// </summary>
-public sealed class VideoCaptureEngine : IDisposable
+public sealed unsafe class VideoCaptureEngine : IDisposable
 {
+    private const uint FirstVideoStreamIndex = 0xFFFFFFFC; // MF_SOURCE_READER_FIRST_VIDEO_STREAM
+
+    private sealed record FormatEntry(
+        VideoFormatOption Option,
+        Guid Subtype,
+        uint Width,
+        uint Height,
+        uint FpsNum,
+        uint FpsDen);
+
+    private readonly D3D11VideoRenderer _renderer;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private DeviceWatcher? _watcher;
 
-    private MediaCapture? _mediaCapture;
-    private MediaFrameReader? _frameReader;
-    private byte[] _pixelBuffer = Array.Empty<byte>();
-    private string _activeSourceFormatName = string.Empty;
-
-    private readonly Stopwatch _fpsWatch = Stopwatch.StartNew();
-    private long _fpsFrameCount;
-    private double _currentFps;
+    private CancellationTokenSource? _captureCts;
+    private Thread? _captureThread;
+    private volatile bool _mfStarted;
+    private bool _disposed;
 
     public event Action? DevicesChanged;
-    public event Action<byte[], int, int, double, string>? FrameReady;
+    public event Action<uint, uint, double, string>? FrameRendered;
+    public event Action<string>? StreamError;
 
-    public VideoCaptureEngine()
+    public VideoCaptureEngine(D3D11VideoRenderer renderer)
     {
+        _renderer = renderer;
+
+        HRESULT hr = PInvoke.MFStartup(PInvoke.MF_VERSION, PInvoke.MFSTARTUP_NOSOCKET);
+        _mfStarted = hr.Succeeded;
+
         StartDeviceWatcher();
     }
 
     public async Task<IReadOnlyList<VideoDeviceOption>> EnumerateDevicesAsync()
     {
-        DeviceInformationCollection devices = await DeviceInformation.FindAllAsync(DeviceClass.VideoCapture);
-        return devices
-            .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(d => new VideoDeviceOption(d.Id, d.Name))
-            .ToList();
+        return await Task.Run(() =>
+        {
+            var results = new List<VideoDeviceOption>();
+            PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED);
+
+            IMFAttributes* attrs = null;
+            if (PInvoke.MFCreateAttributes(&attrs, 1).Failed || attrs == null)
+            {
+                return results;
+            }
+
+            try
+            {
+                Guid srcType = PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE;
+                Guid vidCap = PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID;
+                if (attrs->SetGUID(&srcType, &vidCap).Failed)
+                {
+                    return results;
+                }
+
+                IMFActivate** devices = null;
+                uint count = 0;
+                if (PInvoke.MFEnumDeviceSources(attrs, &devices, &count).Failed || devices == null)
+                {
+                    return results;
+                }
+
+                try
+                {
+                    for (uint i = 0; i < count; i++)
+                    {
+                        IMFActivate* act = devices[i];
+                        if (act == null)
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            string? symLink = GetAllocatedString(act, PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK);
+                            string? friendly = GetAllocatedString(act, PInvoke.MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
+
+                            if (!string.IsNullOrWhiteSpace(symLink))
+                            {
+                                results.Add(new VideoDeviceOption(symLink, friendly ?? "Capture Device"));
+                            }
+                        }
+                        finally
+                        {
+                            act->Release();
+                        }
+                    }
+                }
+                finally
+                {
+                    PInvoke.CoTaskMemFree(devices);
+                }
+            }
+            finally
+            {
+                attrs->Release();
+            }
+
+            return results
+                .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        });
     }
 
     public async Task<(IReadOnlyList<VideoFormatOption> Formats, string? ErrorMessage)> StartAsync(
@@ -53,78 +129,23 @@ public sealed class VideoCaptureEngine : IDisposable
         {
             await StopInternalAsync();
 
-            var capture = await InitializeCaptureAsync(deviceId);
-            _mediaCapture = capture;
+            var readyTcs = new TaskCompletionSource<(IReadOnlyList<VideoFormatOption>, string?)>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
 
-            MediaFrameSource? frameSource = capture.FrameSources.Values
-                .FirstOrDefault(s => s.Info.SourceKind == MediaFrameSourceKind.Color)
-                ?? capture.FrameSources.Values.FirstOrDefault();
+            var cts = new CancellationTokenSource();
+            _captureCts = cts;
 
-            if (frameSource is null)
+            var thread = new Thread(() => CaptureLoop(deviceId, requestedFormatId, readyTcs, cts.Token))
             {
-                await StopInternalAsync();
-                return (new[] { VideoFormatOption.Auto }, "No color video stream was exposed by this capture device.");
-            }
+                IsBackground = true,
+                Name = "CaptureViewer.VideoCapture",
+                Priority = ThreadPriority.AboveNormal
+            };
+            thread.SetApartmentState(ApartmentState.MTA);
+            _captureThread = thread;
+            thread.Start();
 
-            List<(VideoFormatOption Option, MediaFrameFormat Native)> formatMap = BuildRankedFormats(frameSource);
-            var options = new List<VideoFormatOption> { VideoFormatOption.Auto };
-            options.AddRange(formatMap.Select(x => x.Option));
-
-            MediaFrameFormat? chosenNative = SelectNativeFormat(formatMap, requestedFormatId);
-            if (chosenNative is not null)
-            {
-                try
-                {
-                    await frameSource.SetFormatAsync(chosenNative);
-                }
-                catch
-                {
-                    // Continue with current stream format if driver rejects explicit SetFormatAsync.
-                }
-
-                _activeSourceFormatName = FriendlySubtype(chosenNative.Subtype);
-            }
-            else if (frameSource.CurrentFormat is not null)
-            {
-                _activeSourceFormatName = FriendlySubtype(frameSource.CurrentFormat.Subtype);
-            }
-
-            MediaFrameReader reader;
-            try
-            {
-                reader = await capture.CreateFrameReaderAsync(frameSource, MediaEncodingSubtypes.Bgra8);
-            }
-            catch
-            {
-                reader = await capture.CreateFrameReaderAsync(frameSource);
-            }
-
-            reader.AcquisitionMode = MediaFrameReaderAcquisitionMode.Realtime;
-            reader.FrameArrived += OnFrameArrived;
-            _frameReader = reader;
-
-            _fpsFrameCount = 0;
-            _currentFps = 0;
-            _fpsWatch.Restart();
-
-            MediaFrameReaderStartStatus status = await reader.StartAsync();
-            if (status != MediaFrameReaderStartStatus.Success)
-            {
-                await StopInternalAsync();
-                return (options, $"Unable to start video stream ({status}).");
-            }
-
-            return (options, null);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            await StopInternalAsync();
-            return (new[] { VideoFormatOption.Auto }, "Camera access is disabled in Windows Privacy & Security settings.");
-        }
-        catch (Exception ex)
-        {
-            await StopInternalAsync();
-            return (new[] { VideoFormatOption.Auto }, $"Could not start video capture: {ex.Message}");
+            return await readyTcs.Task;
         }
         finally
         {
@@ -145,166 +166,329 @@ public sealed class VideoCaptureEngine : IDisposable
         }
     }
 
-    private async Task StopInternalAsync()
+    private Task StopInternalAsync()
     {
-        if (_frameReader is not null)
+        CancellationTokenSource? cts = _captureCts;
+        Thread? thread = _captureThread;
+        _captureCts = null;
+        _captureThread = null;
+
+        if (cts is not null)
         {
-            _frameReader.FrameArrived -= OnFrameArrived;
-            try { await _frameReader.StopAsync(); } catch { }
-            try { _frameReader.Dispose(); } catch { }
-            _frameReader = null;
+            try { cts.Cancel(); } catch { }
         }
 
-        if (_mediaCapture is not null)
+        if (thread is not null && thread.IsAlive)
         {
-            try { _mediaCapture.Dispose(); } catch { }
-            _mediaCapture = null;
+            return Task.Run(() =>
+            {
+                thread.Join(TimeSpan.FromSeconds(2));
+                cts?.Dispose();
+            });
         }
 
-        _fpsFrameCount = 0;
-        _currentFps = 0;
+        cts?.Dispose();
+        return Task.CompletedTask;
     }
 
-    private static async Task<MediaCapture> InitializeCaptureAsync(string deviceId)
+    private void CaptureLoop(
+        string deviceId,
+        string? requestedFormatId,
+        TaskCompletionSource<(IReadOnlyList<VideoFormatOption>, string?)> readyTcs,
+        CancellationToken token)
     {
-        var exclusive = new MediaCaptureInitializationSettings
-        {
-            VideoDeviceId = deviceId,
-            StreamingCaptureMode = StreamingCaptureMode.Video,
-            MemoryPreference = MediaCaptureMemoryPreference.Cpu,
-            SharingMode = MediaCaptureSharingMode.ExclusiveControl
-        };
+        PInvoke.CoInitializeEx(null, COINIT.COINIT_MULTITHREADED);
 
-        var capture = new MediaCapture();
+        IMFMediaSource* mediaSource = null;
+        IMFSourceReader* reader = null;
+
         try
         {
-            await capture.InitializeAsync(exclusive);
-            return capture;
-        }
-        catch
-        {
-            capture.Dispose();
-        }
-
-        // Fallback to shared mode if another process holds control over camera settings.
-        var shared = new MediaCaptureInitializationSettings
-        {
-            VideoDeviceId = deviceId,
-            StreamingCaptureMode = StreamingCaptureMode.Video,
-            MemoryPreference = MediaCaptureMemoryPreference.Cpu,
-            SharingMode = MediaCaptureSharingMode.SharedReadOnly
-        };
-
-        var sharedCapture = new MediaCapture();
-        await sharedCapture.InitializeAsync(shared);
-        return sharedCapture;
-    }
-
-    private void OnFrameArrived(MediaFrameReader sender, MediaFrameArrivedEventArgs args)
-    {
-        using MediaFrameReference? frame = sender.TryAcquireLatestFrame();
-        SoftwareBitmap? rawBitmap = frame?.VideoMediaFrame?.SoftwareBitmap;
-        if (rawBitmap is null)
-        {
-            return;
-        }
-
-        SoftwareBitmap? converted = null;
-        try
-        {
-            SoftwareBitmap sourceBitmap = rawBitmap;
-            if (rawBitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8 ||
-                rawBitmap.BitmapAlphaMode == BitmapAlphaMode.Premultiplied)
+            mediaSource = CreateDeviceMediaSource(deviceId);
+            if (mediaSource == null)
             {
-                converted = SoftwareBitmap.Convert(rawBitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
-                sourceBitmap = converted;
-            }
-
-            int width = sourceBitmap.PixelWidth;
-            int height = sourceBitmap.PixelHeight;
-            int requiredBytes = width * height * 4;
-            if (requiredBytes <= 0)
-            {
+                readyTcs.TrySetResult((new[] { VideoFormatOption.Auto }, "Could not open the selected capture device."));
                 return;
             }
 
-            if (_pixelBuffer.Length < requiredBytes)
+            reader = CreateLowLatencyReader(mediaSource);
+            if (reader == null)
             {
-                _pixelBuffer = new byte[requiredBytes];
+                readyTcs.TrySetResult((new[] { VideoFormatOption.Auto }, "Unable to create Media Foundation Source Reader."));
+                return;
             }
 
-            sourceBitmap.CopyToBuffer(_pixelBuffer.AsBuffer(0, requiredBytes));
+            List<FormatEntry> ranked = EnumerateNativeFormats(reader);
+            var options = new List<VideoFormatOption> { VideoFormatOption.Auto };
+            options.AddRange(ranked.Select(r => r.Option));
 
-            _fpsFrameCount++;
-            double elapsed = _fpsWatch.Elapsed.TotalSeconds;
-            if (elapsed >= 0.5)
+            FormatEntry? selected = SelectTargetFormat(ranked, requestedFormatId);
+            DXGI_FORMAT activeDxgiFormat = DXGI_FORMAT.DXGI_FORMAT_NV12;
+            uint activeWidth = selected?.Width ?? 0;
+            uint activeHeight = selected?.Height ?? 0;
+            string activeFormatName = selected?.Option.FriendlyFormat ?? "NV12";
+
+            if (selected is not null)
             {
-                _currentFps = _fpsFrameCount / elapsed;
-                _fpsFrameCount = 0;
-                _fpsWatch.Restart();
+                ApplyNativeAndOutputType(reader, selected, out activeDxgiFormat);
+            }
+            else
+            {
+                activeDxgiFormat = ConfigureFallbackOutputType(reader, out activeWidth, out activeHeight, out activeFormatName);
             }
 
-            FrameReady?.Invoke(_pixelBuffer, width, height, _currentFps, _activeSourceFormatName);
+            // Refresh actual negotiated dimensions & format
+            QueryActiveMediaFormat(reader, ref activeWidth, ref activeHeight, ref activeDxgiFormat);
+            readyTcs.TrySetResult((options, null));
+
+            var fpsWatch = Stopwatch.StartNew();
+            long fpsFrameCount = 0;
+            double currentFps = 0;
+
+            while (!token.IsCancellationRequested)
+            {
+                uint actualStream = 0;
+                uint flags = 0;
+                long timestamp = 0;
+                IMFSample* sample = null;
+
+                HRESULT hr = reader->ReadSample(
+                    FirstVideoStreamIndex,
+                    0,
+                    &actualStream,
+                    &flags,
+                    &timestamp,
+                    &sample);
+
+                if (token.IsCancellationRequested)
+                {
+                    if (sample != null) sample->Release();
+                    break;
+                }
+
+                if (hr.Failed)
+                {
+                    if (sample != null) sample->Release();
+                    StreamError?.Invoke("Capture device stream disconnected.");
+                    break;
+                }
+
+                if ((flags & (uint)MF_SOURCE_READER_FLAG.MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) != 0)
+                {
+                    QueryActiveMediaFormat(reader, ref activeWidth, ref activeHeight, ref activeDxgiFormat);
+                }
+
+                if ((flags & (uint)MF_SOURCE_READER_FLAG.MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+                {
+                    if (sample != null) sample->Release();
+                    break;
+                }
+
+                if (sample != null)
+                {
+                    try
+                    {
+                        if (activeWidth > 0 && activeHeight > 0 &&
+                            _renderer.RenderSample(sample, activeWidth, activeHeight, activeDxgiFormat))
+                        {
+                            fpsFrameCount++;
+                            double elapsed = fpsWatch.Elapsed.TotalSeconds;
+                            if (elapsed >= 0.5)
+                            {
+                                currentFps = fpsFrameCount / elapsed;
+                                fpsFrameCount = 0;
+                                fpsWatch.Restart();
+                            }
+
+                            FrameRendered?.Invoke(activeWidth, activeHeight, currentFps, activeFormatName);
+                        }
+                    }
+                    finally
+                    {
+                        sample->Release();
+                    }
+                }
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            // Skip malformed or interrupted frames without crashing the capture reader.
+            readyTcs.TrySetResult((new[] { VideoFormatOption.Auto }, $"Could not start video capture: {ex.Message}"));
         }
         finally
         {
-            converted?.Dispose();
-            rawBitmap.Dispose();
+            if (reader != null)
+            {
+                reader->Release();
+            }
+
+            if (mediaSource != null)
+            {
+                try { mediaSource->Shutdown(); } catch { }
+                mediaSource->Release();
+            }
+
+            PInvoke.CoUninitialize();
         }
     }
 
-    private static List<(VideoFormatOption Option, MediaFrameFormat Native)> BuildRankedFormats(MediaFrameSource source)
+    private IMFMediaSource* CreateDeviceMediaSource(string symbolicLink)
     {
-        var grouped = new Dictionary<(uint Width, uint Height, int RoundedFps), (int Rank, VideoFormatOption Option, MediaFrameFormat Native)>();
-
-        foreach (MediaFrameFormat fmt in source.SupportedFormats)
+        IMFAttributes* attrs = null;
+        if (PInvoke.MFCreateAttributes(&attrs, 2).Failed || attrs == null)
         {
-            if (fmt.VideoFormat is null || fmt.FrameRate is null || fmt.FrameRate.Denominator == 0)
+            return null;
+        }
+
+        try
+        {
+            Guid srcTypeKey = PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE;
+            Guid vidCapGuid = PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID;
+            if (attrs->SetGUID(&srcTypeKey, &vidCapGuid).Failed)
             {
-                continue;
+                return null;
             }
 
-            uint w = fmt.VideoFormat.Width;
-            uint h = fmt.VideoFormat.Height;
-            if (w == 0 || h == 0)
+            Guid symKey = PInvoke.MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK;
+            fixed (char* pSym = symbolicLink)
             {
-                continue;
+                if (attrs->SetString(&symKey, new PCWSTR(pSym)).Failed)
+                {
+                    return null;
+                }
             }
 
-            double fps = (double)fmt.FrameRate.Numerator / fmt.FrameRate.Denominator;
-            if (fps <= 0)
+            IMFMediaSource* source = null;
+            if (PInvoke.MFCreateDeviceSource(attrs, &source).Failed)
             {
-                continue;
+                return null;
             }
 
-            int roundedFps = (int)Math.Round(fps * 10);
-            int rank = RankSubtype(fmt.Subtype);
-            string friendly = FriendlySubtype(fmt.Subtype);
-            string id = $"{w}x{h}@{fps:F2}:{fmt.Subtype}";
-            var option = new VideoFormatOption(id, w, h, fps, fmt.Subtype, friendly);
+            return source;
+        }
+        finally
+        {
+            attrs->Release();
+        }
+    }
 
-            var key = (w, h, roundedFps);
-            if (!grouped.TryGetValue(key, out var existing) || rank > existing.Rank)
+    private IMFSourceReader* CreateLowLatencyReader(IMFMediaSource* mediaSource)
+    {
+        IMFAttributes* attrs = null;
+        if (PInvoke.MFCreateAttributes(&attrs, 4).Failed || attrs == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            Guid lowLatencyKey = PInvoke.MF_LOW_LATENCY;
+            attrs->SetUINT32(&lowLatencyKey, 1);
+
+            Guid hwTransformsKey = PInvoke.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
+            attrs->SetUINT32(&hwTransformsKey, 1);
+
+            Guid avpKey = PInvoke.MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING;
+            attrs->SetUINT32(&avpKey, 1);
+
+            if (_renderer.DxgiDeviceManager != null)
             {
-                grouped[key] = (rank, option, fmt);
+                Guid d3dMgrKey = PInvoke.MF_SOURCE_READER_D3D_MANAGER;
+                attrs->SetUnknown(&d3dMgrKey, (IUnknown*)_renderer.DxgiDeviceManager);
+            }
+
+            IMFSourceReader* reader = null;
+            if (PInvoke.MFCreateSourceReaderFromMediaSource(mediaSource, attrs, &reader).Failed)
+            {
+                return null;
+            }
+
+            return reader;
+        }
+        finally
+        {
+            attrs->Release();
+        }
+    }
+
+    private static List<FormatEntry> EnumerateNativeFormats(IMFSourceReader* reader)
+    {
+        var grouped = new Dictionary<(uint Width, uint Height, int RoundedFps), (int Rank, FormatEntry Entry)>();
+
+        for (uint i = 0; ; i++)
+        {
+            IMFMediaType* mediaType = null;
+            HRESULT hr = reader->GetNativeMediaType(FirstVideoStreamIndex, i, &mediaType);
+            if (hr.Failed || mediaType == null)
+            {
+                break;
+            }
+
+            try
+            {
+                Guid subtypeKey = PInvoke.MF_MT_SUBTYPE;
+                Guid subtype = default;
+                if (mediaType->GetGUID(&subtypeKey, &subtype).Failed)
+                {
+                    continue;
+                }
+
+                Guid frameSizeKey = PInvoke.MF_MT_FRAME_SIZE;
+                ulong packedSize = 0;
+                if (mediaType->GetUINT64(&frameSizeKey, &packedSize).Failed)
+                {
+                    continue;
+                }
+
+                uint width = (uint)(packedSize >> 32);
+                uint height = (uint)(packedSize & 0xFFFFFFFF);
+                if (width == 0 || height == 0)
+                {
+                    continue;
+                }
+
+                Guid frameRateKey = PInvoke.MF_MT_FRAME_RATE;
+                ulong packedRate = 0;
+                if (mediaType->GetUINT64(&frameRateKey, &packedRate).Failed)
+                {
+                    continue;
+                }
+
+                uint fpsNum = (uint)(packedRate >> 32);
+                uint fpsDen = (uint)(packedRate & 0xFFFFFFFF);
+                if (fpsDen == 0 || fpsNum == 0)
+                {
+                    continue;
+                }
+
+                double fps = (double)fpsNum / fpsDen;
+                int roundedFps = (int)Math.Round(fps * 10);
+                int rank = RankSubtype(subtype);
+                string friendly = FriendlySubtype(subtype);
+                string id = $"{width}x{height}@{fps:F2}:{friendly}";
+                var option = new VideoFormatOption(id, width, height, fps, friendly, friendly);
+                var entry = new FormatEntry(option, subtype, width, height, fpsNum, fpsDen);
+
+                var key = (width, height, roundedFps);
+                if (!grouped.TryGetValue(key, out var existing) || rank > existing.Rank)
+                {
+                    grouped[key] = (rank, entry);
+                }
+            }
+            finally
+            {
+                mediaType->Release();
             }
         }
 
         return grouped.Values
-            .OrderByDescending(x => x.Option.Width * x.Option.Height)
-            .ThenByDescending(x => x.Option.FrameRate)
+            .OrderByDescending(x => x.Entry.Width * x.Entry.Height)
+            .ThenByDescending(x => x.Entry.Option.FrameRate)
             .ThenByDescending(x => x.Rank)
-            .Select(x => (x.Option, x.Native))
+            .Select(x => x.Entry)
             .ToList();
     }
 
-    private static MediaFrameFormat? SelectNativeFormat(
-        List<(VideoFormatOption Option, MediaFrameFormat Native)> ranked,
-        string? requestedFormatId)
+    private static FormatEntry? SelectTargetFormat(List<FormatEntry> ranked, string? requestedFormatId)
     {
         if (ranked.Count == 0)
         {
@@ -313,57 +497,269 @@ public sealed class VideoCaptureEngine : IDisposable
 
         if (!string.IsNullOrEmpty(requestedFormatId) && requestedFormatId != VideoFormatOption.AutoId)
         {
-            var exact = ranked.FirstOrDefault(x => x.Option.Id == requestedFormatId);
-            if (exact.Native is not null)
+            FormatEntry? exact = ranked.FirstOrDefault(x => x.Option.Id == requestedFormatId);
+            if (exact is not null)
             {
-                return exact.Native;
+                return exact;
             }
         }
 
-        // Auto (Best 60fps): prefer highest resolution achieving >= 59 fps and best pixel format rank.
-        var atLeast60 = ranked
+        FormatEntry? atLeast60 = ranked
             .Where(x => x.Option.FrameRate >= 59.0)
-            .OrderByDescending(x => x.Option.Width * x.Option.Height)
-            .ThenByDescending(x => RankSubtype(x.Option.Subtype))
+            .OrderByDescending(x => x.Width * x.Height)
+            .ThenByDescending(x => RankSubtype(x.Subtype))
             .ThenByDescending(x => x.Option.FrameRate)
             .FirstOrDefault();
 
-        if (atLeast60.Native is not null)
+        if (atLeast60 is not null)
         {
-            return atLeast60.Native;
+            return atLeast60;
         }
 
         return ranked
             .OrderByDescending(x => x.Option.FrameRate)
-            .ThenByDescending(x => x.Option.Width * x.Option.Height)
-            .ThenByDescending(x => RankSubtype(x.Option.Subtype))
-            .First()
-            .Native;
+            .ThenByDescending(x => x.Width * x.Height)
+            .ThenByDescending(x => RankSubtype(x.Subtype))
+            .First();
     }
 
-    private static int RankSubtype(string subtype)
+    private static void ApplyNativeAndOutputType(IMFSourceReader* reader, FormatEntry target, out DXGI_FORMAT outputDxgi)
     {
-        string upper = subtype.ToUpperInvariant();
-        if (upper.Contains("NV12")) return 60;
-        if (upper.Contains("YUY2")) return 55;
-        if (upper.Contains("BGRA8") || upper.Contains("ARGB32") || upper.Contains("RGB32")) return 50;
-        if (upper.Contains("RGB24")) return 45;
-        if (upper.Contains("I420") || upper.Contains("IYUV") || upper.Contains("YV12")) return 40;
-        if (upper.Contains("MJPG")) return 20;
+        // Set device native capture resolution/FPS/subtype first
+        IMFMediaType* nativeType = null;
+        if (PInvoke.MFCreateMediaType(&nativeType).Succeeded && nativeType != null)
+        {
+            try
+            {
+                Guid majorKey = PInvoke.MF_MT_MAJOR_TYPE;
+                Guid videoMajor = PInvoke.MFMediaType_Video;
+                nativeType->SetGUID(&majorKey, &videoMajor);
+
+                Guid subKey = PInvoke.MF_MT_SUBTYPE;
+                Guid subVal = target.Subtype;
+                nativeType->SetGUID(&subKey, &subVal);
+
+                Guid sizeKey = PInvoke.MF_MT_FRAME_SIZE;
+                ulong packedSize = ((ulong)target.Width << 32) | target.Height;
+                nativeType->SetUINT64(&sizeKey, packedSize);
+
+                Guid rateKey = PInvoke.MF_MT_FRAME_RATE;
+                ulong packedRate = ((ulong)target.FpsNum << 32) | target.FpsDen;
+                nativeType->SetUINT64(&rateKey, packedRate);
+
+                // Find matching native media type index and apply cleanly
+                if (!TrySetMatchingNativeType(reader, target))
+                {
+                    reader->SetCurrentMediaType(FirstVideoStreamIndex, null, nativeType);
+                }
+            }
+            finally
+            {
+                nativeType->Release();
+            }
+        }
+
+        // Prefer zero-conversion uncompressed formats supported directly by ID3D11VideoProcessor
+        Guid desiredOut = target.Subtype;
+        if (target.Subtype == PInvoke.MFVideoFormat_NV12)
+        {
+            outputDxgi = DXGI_FORMAT.DXGI_FORMAT_NV12;
+        }
+        else if (target.Subtype == PInvoke.MFVideoFormat_YUY2)
+        {
+            outputDxgi = DXGI_FORMAT.DXGI_FORMAT_YUY2;
+        }
+        else if (target.Subtype == PInvoke.MFVideoFormat_RGB32 || target.Subtype == PInvoke.MFVideoFormat_ARGB32)
+        {
+            desiredOut = PInvoke.MFVideoFormat_RGB32;
+            outputDxgi = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+        }
+        else
+        {
+            // Compressed/unpacked formats (MJPG, RGB24, I420): hardware-decode to NV12
+            desiredOut = PInvoke.MFVideoFormat_NV12;
+            outputDxgi = DXGI_FORMAT.DXGI_FORMAT_NV12;
+        }
+
+        if (!TrySetOutputSubtype(reader, desiredOut))
+        {
+            if (TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_NV12))
+            {
+                outputDxgi = DXGI_FORMAT.DXGI_FORMAT_NV12;
+            }
+            else if (TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_RGB32))
+            {
+                outputDxgi = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+            }
+        }
+    }
+
+    private static bool TrySetMatchingNativeType(IMFSourceReader* reader, FormatEntry target)
+    {
+        for (uint i = 0; ; i++)
+        {
+            IMFMediaType* mediaType = null;
+            if (reader->GetNativeMediaType(FirstVideoStreamIndex, i, &mediaType).Failed || mediaType == null)
+            {
+                break;
+            }
+
+            try
+            {
+                Guid subKey = PInvoke.MF_MT_SUBTYPE;
+                Guid sizeKey = PInvoke.MF_MT_FRAME_SIZE;
+                Guid rateKey = PInvoke.MF_MT_FRAME_RATE;
+                Guid sub = default;
+                ulong size = 0;
+                ulong rate = 0;
+
+                if (mediaType->GetGUID(&subKey, &sub).Succeeded &&
+                    mediaType->GetUINT64(&sizeKey, &size).Succeeded &&
+                    mediaType->GetUINT64(&rateKey, &rate).Succeeded)
+                {
+                    uint w = (uint)(size >> 32);
+                    uint h = (uint)(size & 0xFFFFFFFF);
+                    uint num = (uint)(rate >> 32);
+                    uint den = (uint)(rate & 0xFFFFFFFF);
+
+                    if (sub == target.Subtype && w == target.Width && h == target.Height && num == target.FpsNum && den == target.FpsDen)
+                    {
+                        return reader->SetCurrentMediaType(FirstVideoStreamIndex, null, mediaType).Succeeded;
+                    }
+                }
+            }
+            finally
+            {
+                mediaType->Release();
+            }
+        }
+
+        return false;
+    }
+
+    private static DXGI_FORMAT ConfigureFallbackOutputType(IMFSourceReader* reader, out uint width, out uint height, out string formatName)
+    {
+        width = 0;
+        height = 0;
+        formatName = "NV12";
+
+        if (TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_NV12))
+        {
+            return DXGI_FORMAT.DXGI_FORMAT_NV12;
+        }
+
+        if (TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_YUY2))
+        {
+            formatName = "YUY2";
+            return DXGI_FORMAT.DXGI_FORMAT_YUY2;
+        }
+
+        TrySetOutputSubtype(reader, PInvoke.MFVideoFormat_RGB32);
+        formatName = "BGRA";
+        return DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
+
+    private static bool TrySetOutputSubtype(IMFSourceReader* reader, Guid subtype)
+    {
+        IMFMediaType* outType = null;
+        if (PInvoke.MFCreateMediaType(&outType).Failed || outType == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            Guid majorKey = PInvoke.MF_MT_MAJOR_TYPE;
+            Guid videoMajor = PInvoke.MFMediaType_Video;
+            outType->SetGUID(&majorKey, &videoMajor);
+
+            Guid subKey = PInvoke.MF_MT_SUBTYPE;
+            Guid subVal = subtype;
+            outType->SetGUID(&subKey, &subVal);
+
+            return reader->SetCurrentMediaType(FirstVideoStreamIndex, null, outType).Succeeded;
+        }
+        finally
+        {
+            outType->Release();
+        }
+    }
+
+    private static void QueryActiveMediaFormat(IMFSourceReader* reader, ref uint width, ref uint height, ref DXGI_FORMAT dxgiFormat)
+    {
+        IMFMediaType* current = null;
+        if (reader->GetCurrentMediaType(FirstVideoStreamIndex, &current).Failed || current == null)
+        {
+            return;
+        }
+
+        try
+        {
+            Guid sizeKey = PInvoke.MF_MT_FRAME_SIZE;
+            ulong packedSize = 0;
+            if (current->GetUINT64(&sizeKey, &packedSize).Succeeded)
+            {
+                width = (uint)(packedSize >> 32);
+                height = (uint)(packedSize & 0xFFFFFFFF);
+            }
+
+            Guid subKey = PInvoke.MF_MT_SUBTYPE;
+            Guid sub = default;
+            if (current->GetGUID(&subKey, &sub).Succeeded)
+            {
+                if (sub == PInvoke.MFVideoFormat_NV12)
+                    dxgiFormat = DXGI_FORMAT.DXGI_FORMAT_NV12;
+                else if (sub == PInvoke.MFVideoFormat_YUY2)
+                    dxgiFormat = DXGI_FORMAT.DXGI_FORMAT_YUY2;
+                else if (sub == PInvoke.MFVideoFormat_RGB32 || sub == PInvoke.MFVideoFormat_ARGB32)
+                    dxgiFormat = DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
+            }
+        }
+        finally
+        {
+            current->Release();
+        }
+    }
+
+    private static string? GetAllocatedString(IMFActivate* activate, Guid key)
+    {
+        PWSTR str = default;
+        uint len = 0;
+        if (activate->GetAllocatedString(&key, &str, &len).Failed || str.Value == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new string(str.Value, 0, (int)len);
+        }
+        finally
+        {
+            PInvoke.CoTaskMemFree(str.Value);
+        }
+    }
+
+    private static int RankSubtype(Guid subtype)
+    {
+        if (subtype == PInvoke.MFVideoFormat_NV12) return 60;
+        if (subtype == PInvoke.MFVideoFormat_YUY2) return 55;
+        if (subtype == PInvoke.MFVideoFormat_RGB32 || subtype == PInvoke.MFVideoFormat_ARGB32) return 50;
+        if (subtype == PInvoke.MFVideoFormat_RGB24) return 45;
+        if (subtype == PInvoke.MFVideoFormat_I420 || subtype == PInvoke.MFVideoFormat_IYUV) return 40;
+        if (subtype == PInvoke.MFVideoFormat_MJPG) return 20;
         return 10;
     }
 
-    private static string FriendlySubtype(string subtype)
+    private static string FriendlySubtype(Guid subtype)
     {
-        string upper = subtype.ToUpperInvariant();
-        if (upper.Contains("NV12")) return "NV12";
-        if (upper.Contains("YUY2")) return "YUY2";
-        if (upper.Contains("BGRA8")) return "BGRA";
-        if (upper.Contains("ARGB32") || upper.Contains("RGB32")) return "RGB32";
-        if (upper.Contains("RGB24")) return "RGB24";
-        if (upper.Contains("I420") || upper.Contains("IYUV")) return "I420";
-        if (upper.Contains("MJPG")) return "MJPEG";
-        return string.IsNullOrWhiteSpace(subtype) ? "RAW" : subtype;
+        if (subtype == PInvoke.MFVideoFormat_NV12) return "NV12";
+        if (subtype == PInvoke.MFVideoFormat_YUY2) return "YUY2";
+        if (subtype == PInvoke.MFVideoFormat_RGB32 || subtype == PInvoke.MFVideoFormat_ARGB32) return "BGRA";
+        if (subtype == PInvoke.MFVideoFormat_RGB24) return "RGB24";
+        if (subtype == PInvoke.MFVideoFormat_I420 || subtype == PInvoke.MFVideoFormat_IYUV) return "I420";
+        if (subtype == PInvoke.MFVideoFormat_MJPG) return "MJPEG";
+        return "RAW";
     }
 
     private void StartDeviceWatcher()
@@ -378,12 +774,19 @@ public sealed class VideoCaptureEngine : IDisposable
         }
         catch
         {
-            // Watcher is optional; Refresh button still triggers manual enumeration.
+            // Manual Refresh stays available if DeviceWatcher fails.
         }
     }
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+
         if (_watcher is not null)
         {
             try
@@ -395,13 +798,20 @@ public sealed class VideoCaptureEngine : IDisposable
             }
             catch
             {
-                // Ignore watcher stop exceptions on shutdown.
+                // Ignore watcher stop exceptions.
             }
 
             _watcher = null;
         }
 
         StopAsync().GetAwaiter().GetResult();
+
+        if (_mfStarted)
+        {
+            _mfStarted = false;
+            PInvoke.MFShutdown();
+        }
+
         _lifecycleLock.Dispose();
     }
 }

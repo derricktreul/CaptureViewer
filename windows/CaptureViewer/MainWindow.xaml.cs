@@ -88,6 +88,8 @@ public partial class MainWindow : Window
             case nameof(CaptureManager.ShowEmptyState):
             case nameof(CaptureManager.SelectedAudioInput):
             case nameof(CaptureManager.IsMuted):
+            case nameof(CaptureManager.HasAudioError):
+            case nameof(CaptureManager.AudioStatusMessage):
                 UpdateDynamicUiState();
                 break;
 
@@ -122,6 +124,7 @@ public partial class MainWindow : Window
 
         SpeakerUnmutedIcon.Visibility = _manager.IsMuted ? Visibility.Collapsed : Visibility.Visible;
         SpeakerMutedIcon.Visibility = _manager.IsMuted ? Visibility.Visible : Visibility.Collapsed;
+        AudioStatusText.Visibility = _manager.HasAudioError ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateMeterWidths();
     }

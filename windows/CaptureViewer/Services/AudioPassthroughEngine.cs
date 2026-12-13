@@ -9,7 +9,7 @@ namespace CaptureViewer.Services;
 
 /// <summary>
 /// WASAPI low-latency audio passthrough engine with multichannel channel-pair isolation,
-/// ring-buffered delay, sample-rate conversion, and endpoint hot-plug notifications.
+/// ring-buffered delay, sample-rate conversion, exact render MixFormat matching, and endpoint notifications.
 /// </summary>
 public sealed class AudioPassthroughEngine : IDisposable
 {
@@ -65,6 +65,184 @@ public sealed class AudioPassthroughEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Outputs stereo samples formatted byte-for-byte as the render endpoint's native MixFormat
+    /// so WasapiOut.Init matches directly without invoking the Media Foundation ResamplerDmoStream.
+    /// </summary>
+    private sealed class MixFormatWaveProvider : IWaveProvider
+    {
+        private readonly ISampleProvider _stereoSource;
+        private readonly bool _isIeeeFloat;
+        private float[] _stereoScratch = Array.Empty<float>();
+
+        public MixFormatWaveProvider(ISampleProvider stereoSource, WaveFormat targetMixFormat)
+        {
+            _stereoSource = stereoSource;
+            WaveFormat = targetMixFormat;
+            _isIeeeFloat = IsIeeeFloat(targetMixFormat);
+        }
+
+        public WaveFormat WaveFormat { get; }
+
+        public int Read(byte[] buffer, int offset, int count)
+        {
+            int blockAlign = WaveFormat.BlockAlign;
+            if (blockAlign <= 0)
+            {
+                return 0;
+            }
+
+            int frames = count / blockAlign;
+            if (frames <= 0)
+            {
+                return 0;
+            }
+
+            int stereoSamplesNeeded = frames * 2;
+            if (_stereoScratch.Length < stereoSamplesNeeded)
+            {
+                _stereoScratch = new float[stereoSamplesNeeded];
+            }
+
+            int readSamples = _stereoSource.Read(_stereoScratch, 0, stereoSamplesNeeded);
+            if (readSamples < stereoSamplesNeeded)
+            {
+                Array.Clear(_stereoScratch, readSamples, stereoSamplesNeeded - readSamples);
+            }
+
+            int outChannels = Math.Max(1, WaveFormat.Channels);
+            int bits = WaveFormat.BitsPerSample;
+
+            if (_isIeeeFloat && bits == 32)
+            {
+                Span<float> dst = MemoryMarshal.Cast<byte, float>(buffer.AsSpan(offset, frames * blockAlign));
+                WriteFloatFrames(_stereoScratch, dst, frames, outChannels);
+                return frames * blockAlign;
+            }
+
+            if (bits == 16)
+            {
+                Span<short> dst = MemoryMarshal.Cast<byte, short>(buffer.AsSpan(offset, frames * blockAlign));
+                WriteInt16Frames(_stereoScratch, dst, frames, outChannels);
+                return frames * blockAlign;
+            }
+
+            if (bits == 24)
+            {
+                WriteInt24Frames(_stereoScratch, buffer, offset, frames, outChannels);
+                return frames * blockAlign;
+            }
+
+            if (!_isIeeeFloat && bits == 32)
+            {
+                Span<int> dst = MemoryMarshal.Cast<byte, int>(buffer.AsSpan(offset, frames * blockAlign));
+                WriteInt32Frames(_stereoScratch, dst, frames, outChannels);
+                return frames * blockAlign;
+            }
+
+            Array.Clear(buffer, offset, frames * blockAlign);
+            return frames * blockAlign;
+        }
+
+        private static void WriteFloatFrames(float[] stereo, Span<float> dst, int frames, int channels)
+        {
+            if (channels == 2)
+            {
+                stereo.AsSpan(0, frames * 2).CopyTo(dst);
+                return;
+            }
+
+            if (channels == 1)
+            {
+                for (int f = 0; f < frames; f++)
+                {
+                    dst[f] = 0.5f * (stereo[f * 2] + stereo[f * 2 + 1]);
+                }
+
+                return;
+            }
+
+            dst.Clear();
+            for (int f = 0; f < frames; f++)
+            {
+                int baseIdx = f * channels;
+                dst[baseIdx] = stereo[f * 2];
+                dst[baseIdx + 1] = stereo[f * 2 + 1];
+            }
+        }
+
+        private static void WriteInt16Frames(float[] stereo, Span<short> dst, int frames, int channels)
+        {
+            if (channels == 1)
+            {
+                for (int f = 0; f < frames; f++)
+                {
+                    float mono = 0.5f * (stereo[f * 2] + stereo[f * 2 + 1]);
+                    dst[f] = (short)(Math.Clamp(mono, -1f, 1f) * 32767f);
+                }
+
+                return;
+            }
+
+            dst.Clear();
+            for (int f = 0; f < frames; f++)
+            {
+                int baseIdx = f * channels;
+                dst[baseIdx] = (short)(Math.Clamp(stereo[f * 2], -1f, 1f) * 32767f);
+                dst[baseIdx + 1] = (short)(Math.Clamp(stereo[f * 2 + 1], -1f, 1f) * 32767f);
+            }
+        }
+
+        private static void WriteInt24Frames(float[] stereo, byte[] dst, int offset, int frames, int channels)
+        {
+            Array.Clear(dst, offset, frames * channels * 3);
+            for (int f = 0; f < frames; f++)
+            {
+                int frameOffset = offset + (f * channels * 3);
+                if (channels == 1)
+                {
+                    float mono = 0.5f * (stereo[f * 2] + stereo[f * 2 + 1]);
+                    WriteInt24Sample(dst, frameOffset, mono);
+                }
+                else
+                {
+                    WriteInt24Sample(dst, frameOffset, stereo[f * 2]);
+                    WriteInt24Sample(dst, frameOffset + 3, stereo[f * 2 + 1]);
+                }
+            }
+        }
+
+        private static void WriteInt24Sample(byte[] dst, int offset, float sample)
+        {
+            int val = (int)(Math.Clamp(sample, -1f, 1f) * 8388607f);
+            dst[offset] = (byte)(val & 0xFF);
+            dst[offset + 1] = (byte)((val >> 8) & 0xFF);
+            dst[offset + 2] = (byte)((val >> 16) & 0xFF);
+        }
+
+        private static void WriteInt32Frames(float[] stereo, Span<int> dst, int frames, int channels)
+        {
+            if (channels == 1)
+            {
+                for (int f = 0; f < frames; f++)
+                {
+                    float mono = 0.5f * (stereo[f * 2] + stereo[f * 2 + 1]);
+                    dst[f] = (int)(Math.Clamp(mono, -1f, 1f) * 2147483647f);
+                }
+
+                return;
+            }
+
+            dst.Clear();
+            for (int f = 0; f < frames; f++)
+            {
+                int baseIdx = f * channels;
+                dst[baseIdx] = (int)(Math.Clamp(stereo[f * 2], -1f, 1f) * 2147483647f);
+                dst[baseIdx + 1] = (int)(Math.Clamp(stereo[f * 2 + 1], -1f, 1f) * 2147483647f);
+            }
+        }
+    }
+
     private static readonly Guid MediaSubtypeIeeeFloat = new("00000003-0000-0010-8000-00aa00389b71");
     private static readonly Guid MediaSubtypePcm = new("00000001-0000-0010-8000-00aa00389b71");
 
@@ -72,6 +250,8 @@ public sealed class AudioPassthroughEngine : IDisposable
     private readonly NotificationClient _notificationClient;
     private readonly object _stateLock = new();
 
+    private MMDevice? _captureDevice;
+    private MMDevice? _renderDevice;
     private WasapiCapture? _capture;
     private WasapiOut? _render;
     private StereoAudioRingBuffer? _ringBuffer;
@@ -85,6 +265,7 @@ public sealed class AudioPassthroughEngine : IDisposable
 
     public event Action? DevicesChanged;
     public event Action? DefaultOutputChanged;
+    public event Action<string>? AudioError;
 
     public AudioPassthroughEngine()
     {
@@ -205,6 +386,9 @@ public sealed class AudioPassthroughEngine : IDisposable
 
         MMDevice? captureDevice = null;
         MMDevice? renderDevice = null;
+        WasapiCapture? capture = null;
+        WasapiOut? render = null;
+
         try
         {
             captureDevice = _enumerator.GetDevice(captureDeviceId);
@@ -228,11 +412,7 @@ public sealed class AudioPassthroughEngine : IDisposable
                 }
             }
 
-            var capture = new WasapiCapture(captureDevice, useEventSync: true, audioBufferMillisecondsLength: 10)
-            {
-                ShareMode = AudioClientShareMode.Shared
-            };
-
+            capture = CreateCapture(captureDevice);
             WaveFormat capFormat = capture.WaveFormat;
             WaveFormat renderMixFormat = renderDevice.AudioClient.MixFormat;
 
@@ -243,28 +423,70 @@ public sealed class AudioPassthroughEngine : IDisposable
                 sampleProvider = new WdlResamplingSampleProvider(sampleProvider, renderMixFormat.SampleRate);
             }
 
-            var render = new WasapiOut(renderDevice, AudioClientShareMode.Shared, useEventSync: true, latency: 20);
-            render.Init(sampleProvider.ToWaveProvider());
+            var outputProvider = new MixFormatWaveProvider(sampleProvider, renderMixFormat);
+            render = CreateAndStartRender(renderDevice, outputProvider);
 
             capture.DataAvailable += OnCaptureDataAvailable;
-            capture.RecordingStopped += (_, _) => _ringBuffer?.Clear();
+            capture.RecordingStopped += OnCaptureStopped;
+            render.PlaybackStopped += OnRenderStopped;
 
             lock (_stateLock)
             {
+                _captureDevice = captureDevice;
+                _renderDevice = renderDevice;
                 _ringBuffer = ringBuffer;
                 _capture = capture;
                 _render = render;
             }
 
-            render.Play();
             capture.StartRecording();
+        }
+        catch (Exception ex)
+        {
+            Stop();
+            try { capture?.Dispose(); } catch { }
+            try { render?.Dispose(); } catch { }
+            try { captureDevice?.Dispose(); } catch { }
+            try { renderDevice?.Dispose(); } catch { }
+            AudioError?.Invoke($"Audio routing failed: {ex.Message}");
+            throw;
+        }
+    }
+
+    private static WasapiCapture CreateCapture(MMDevice captureDevice)
+    {
+        try
+        {
+            return new WasapiCapture(captureDevice, useEventSync: true, audioBufferMillisecondsLength: 20)
+            {
+                ShareMode = AudioClientShareMode.Shared
+            };
         }
         catch
         {
-            Stop();
-            captureDevice?.Dispose();
-            renderDevice?.Dispose();
-            throw;
+            return new WasapiCapture(captureDevice, useEventSync: false, audioBufferMillisecondsLength: 50)
+            {
+                ShareMode = AudioClientShareMode.Shared
+            };
+        }
+    }
+
+    private static WasapiOut CreateAndStartRender(MMDevice renderDevice, IWaveProvider provider)
+    {
+        WasapiOut render = new(renderDevice, AudioClientShareMode.Shared, useEventSync: false, latency: 30);
+        try
+        {
+            render.Init(provider);
+            render.Play();
+            return render;
+        }
+        catch
+        {
+            render.Dispose();
+            WasapiOut fallback = new(renderDevice, AudioClientShareMode.Shared, useEventSync: false, latency: 60);
+            fallback.Init(provider);
+            fallback.Play();
+            return fallback;
         }
     }
 
@@ -272,27 +494,39 @@ public sealed class AudioPassthroughEngine : IDisposable
     {
         WasapiCapture? cap;
         WasapiOut? ren;
+        MMDevice? capDev;
+        MMDevice? renDev;
+
         lock (_stateLock)
         {
             cap = _capture;
             ren = _render;
+            capDev = _captureDevice;
+            renDev = _renderDevice;
             _capture = null;
             _render = null;
+            _captureDevice = null;
+            _renderDevice = null;
             _ringBuffer = null;
         }
 
         if (cap is not null)
         {
             cap.DataAvailable -= OnCaptureDataAvailable;
+            cap.RecordingStopped -= OnCaptureStopped;
             try { cap.StopRecording(); } catch { }
             try { cap.Dispose(); } catch { }
         }
 
         if (ren is not null)
         {
+            ren.PlaybackStopped -= OnRenderStopped;
             try { ren.Stop(); } catch { }
             try { ren.Dispose(); } catch { }
         }
+
+        try { capDev?.Dispose(); } catch { }
+        try { renDev?.Dispose(); } catch { }
     }
 
     public (double Left, double Right) ReadLevels()
@@ -300,6 +534,23 @@ public sealed class AudioPassthroughEngine : IDisposable
         lock (_stateLock)
         {
             return _ringBuffer is null ? (0.0, 0.0) : _ringBuffer.GetNormalizedLevels();
+        }
+    }
+
+    private void OnCaptureStopped(object? sender, StoppedEventArgs e)
+    {
+        _ringBuffer?.Clear();
+        if (e.Exception is not null)
+        {
+            AudioError?.Invoke($"Audio capture stopped: {e.Exception.Message}");
+        }
+    }
+
+    private void OnRenderStopped(object? sender, StoppedEventArgs e)
+    {
+        if (e.Exception is not null)
+        {
+            AudioError?.Invoke($"Audio output stopped: {e.Exception.Message}");
         }
     }
 
